@@ -1,0 +1,49 @@
+# Environnement de développement reproductible.
+#   docker compose up -d --build        -> démarre db + api
+#   docker compose run --rm api pytest  -> lance les tests
+# Les services supplémentaires (osrm) seront ajoutés plus tard, sous un profil dédié.
+
+name: pfa-tourisme
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tourisme}
+      POSTGRES_USER: ${POSTGRES_USER:-tourisme}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tourisme}
+    ports:
+      # 5433 côté hôte pour éviter un conflit avec un PostgreSQL installé localement.
+      # Lié à 127.0.0.1 : la base n'est pas exposée au réseau local (identifiants de dev connus).
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Exécuté uniquement à la première création du volume.
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/20-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tourisme}:${POSTGRES_PASSWORD:-tourisme}@db:5432/${POSTGRES_DB:-tourisme}
+      TEST_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tourisme}:${POSTGRES_PASSWORD:-tourisme}@db:5432/tourisme_test
+    ports:
+      # 8001 côté hôte par défaut (8000 est souvent déjà pris). Le conteneur écoute sur 8000.
+      - "${API_PORT:-8001}:8000"
+    volumes:
+      # Montage du code : rechargement à chaud en développement.
+      - ./backend:/app
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
