@@ -1,0 +1,10 @@
+# Normalise les fins de ligne : LF dans le dépôt.
+# Indispensable sous Windows : un script ou un Dockerfile en CRLF casse dans un conteneur Linux.
+* text=auto eol=lf
+
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+*.png binary
+*.jpg binary
+*.pbf binary
