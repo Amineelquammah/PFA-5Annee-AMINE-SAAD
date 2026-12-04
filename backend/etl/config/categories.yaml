@@ -1,0 +1,122 @@
+# Catégories internes du catalogue et règles de correspondance avec les tags OpenStreetMap.
+#
+# AJOUTER UNE CATÉGORIE : copier un bloc existant, choisir un code unique (snake_case)
+# et une priorité unique, puis l'ajouter aussi dans curation.yaml (diversity.per_category).
+#
+# PRIORITÉ : si un lieu correspond à plusieurs catégories, la plus petite valeur l'emporte
+# (ex. un palais devenu musée -> "museum" avant "monument").
+#
+# RÈGLES OSM : un lieu appartient à la catégorie si AU MOINS UNE règle correspond.
+#   Une règle "all" exige que TOUTES ses conditions soient vraies.
+#   Une condition vaut :
+#     - une liste de valeurs : le tag doit avoir l'une d'elles ;
+#     - "*" : le tag doit être présent, quelle que soit sa valeur.
+#   Le format objet ("all: ...") permettra d'ajouter d'autres opérateurs plus tard sans casser l'existant.
+#
+# VALEURS PAR DÉFAUT :
+#   estimated_defaults     -> ESTIMATIONS (status: estimated), utilisées uniquement si la donnée réelle
+#                             manque. Elles ne sont jamais présentées comme vérifiées.
+#   fallback_opening_hours -> HYPOTHÈSE (status: assumed) appliquée seulement si les horaires réels sont
+#                             inconnus, comme contrainte souple avec avertissement. Jamais présentée comme
+#                             un horaire réel ; un horaire inconnu n'est jamais interprété comme "fermé".
+#   Les coûts sont exprimés en dirhams (MAD), les durées en minutes.
+version: 1
+
+categories:
+  - code: museum
+    priority: 1
+    name_fr: Musées et galeries
+    name_en: Museums & galleries
+    icon: museum
+    estimated_defaults: {status: estimated, visit_duration_min: 60, cost_mad: 50}
+    fallback_opening_hours: {status: assumed, value: "Mo-Su 09:00-18:00"}
+    osm_rules:
+      - all: {tourism: [museum, gallery]}
+      - all: {amenity: [arts_centre]}
+
+  - code: religious_site
+    priority: 2
+    name_fr: Sites religieux visitables
+    name_en: Visitable religious sites
+    icon: mosque
+    estimated_defaults: {status: estimated, visit_duration_min: 30, cost_mad: 0}
+    fallback_opening_hours: {status: assumed, value: "Mo-Su 09:00-18:00"}
+    osm_rules:
+      - all: {amenity: [place_of_worship], historic: "*"}
+      - all: {amenity: [place_of_worship], tourism: [attraction]}
+
+  - code: hammam_spa
+    priority: 3
+    name_fr: Hammams et spas
+    name_en: Hammams & spas
+    icon: spa
+    estimated_defaults: {status: estimated, visit_duration_min: 90, cost_mad: 200}
+    fallback_opening_hours: {status: assumed, value: "Mo-Su 10:00-21:00"}
+    osm_rules:
+      - all: {amenity: [public_bath]}
+
+  - code: monument
+    priority: 4
+    name_fr: Monuments et palais
+    name_en: Monuments & palaces
+    icon: account_balance
+    estimated_defaults: {status: estimated, visit_duration_min: 60, cost_mad: 70}
+    fallback_opening_hours: {status: assumed, value: "Mo-Su 09:00-17:00"}
+    osm_rules:
+      - all:
+          historic: [palace, monument, castle, fort, city_gate, city_walls, ruins,
+                     archaeological_site, tomb, memorial]
+      - all: {tourism: [attraction], historic: "*"}
+
+  - code: garden_park
+    priority: 5
+    name_fr: Jardins et parcs
+    name_en: Gardens & parks
+    icon: park
+    estimated_defaults: {status: estimated, visit_duration_min: 45, cost_mad: 0}
+    fallback_opening_hours: {status: assumed, value: "Mo-Su 08:00-19:00"}
+    osm_rules:
+      - all: {leisure: [garden, park]}
+
+  - code: square_viewpoint
+    priority: 6
+    name_fr: Places et points de vue
+    name_en: Squares & viewpoints
+    icon: landscape
+    estimated_defaults: {status: estimated, visit_duration_min: 30, cost_mad: 0}
+    fallback_opening_hours: {status: assumed, value: "24/7"}
+    osm_rules:
+      - all: {place: [square]}
+      - all: {tourism: [viewpoint]}
+
+  - code: souk_craft
+    priority: 7
+    name_fr: Souks et artisanat
+    name_en: Souks & crafts
+    icon: storefront
+    estimated_defaults: {status: estimated, visit_duration_min: 60, cost_mad: 0}
+    fallback_opening_hours: {status: assumed, value: "Mo-Su 09:00-20:00"}
+    osm_rules:
+      - all: {amenity: [marketplace]}
+      - all: {shop: [craft, gift, art, carpet, antiques]}
+      - all: {craft: [handicraft, pottery, jeweller, basket_maker, blacksmith]}
+
+  - code: restaurant
+    priority: 8
+    name_fr: Restaurants
+    name_en: Restaurants
+    icon: restaurant
+    estimated_defaults: {status: estimated, visit_duration_min: 75, cost_mad: 150}
+    fallback_opening_hours: {status: assumed, value: "Mo-Su 12:00-23:00"}
+    osm_rules:
+      - all: {amenity: [restaurant]}
+
+  - code: cafe
+    priority: 9
+    name_fr: Cafés et rooftops
+    name_en: Cafés & rooftops
+    icon: local_cafe
+    estimated_defaults: {status: estimated, visit_duration_min: 40, cost_mad: 40}
+    fallback_opening_hours: {status: assumed, value: "Mo-Su 08:00-23:00"}
+    osm_rules:
+      - all: {amenity: [cafe]}

@@ -1,0 +1,46 @@
+# Paramètres techniques du pipeline de données (OpenStreetMap -> PostGIS).
+# Validé au démarrage par etl/settings.py : une erreur ici est signalée avec le fichier et le champ.
+version: 1
+
+# Zone couverte : médina, Guéliz, Hivernage, Palmeraie, Menara.
+area:
+  name: Marrakech
+  bbox:
+    south: 31.57
+    west: -8.08
+    north: 31.70
+    east: -7.93
+
+overpass:
+  # Serveurs essayés dans l'ordre ; le suivant est utilisé si le précédent échoue.
+  endpoints:
+    - https://overpass-api.de/api/interpreter
+    - https://maps.mail.ru/osm/tools/overpass/api/interpreter
+  # Overpass refuse les clients non identifiés (HTTP 406). Identifiant générique, sans donnée personnelle.
+  user_agent: "pfa-tourisme-marrakech/0.2 (academic project)"
+  query_timeout_s: 90
+  # Nouvelles tentatives sur 429 / 502 / 503 / 504 / délai dépassé.
+  max_retries: 4
+  # Délai entre tentatives : doublé à chaque échec, plafonné.
+  backoff_initial_s: 5
+  backoff_max_s: 60
+  # Pause entre deux requêtes successives (respect du serveur public).
+  pause_between_queries_s: 3
+
+collection:
+  # Une requête par catégorie : requêtes de taille raisonnable.
+  batch_by: category
+  # Chaque lot est sauvegardé dès sa réception : une collecte interrompue peut reprendre.
+  resumable: true
+
+dedup:
+  # Deux lieux ne sont JAMAIS fusionnés sur la seule proximité géographique :
+  # il faut à la fois une distance faible, des noms similaires et la même catégorie.
+  max_distance_m: 50
+  min_name_similarity: 0.85
+  require_same_category: true
+
+# Chemins relatifs au dossier backend/ (ignorés par Git).
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
