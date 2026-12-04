@@ -1,0 +1,27 @@
+[project]
+name = "marrakech-tourisme-backend"
+version = "0.1.0"
+description = "API de recommandation touristique et d'optimisation d'itinéraires à Marrakech"
+requires-python = "==3.11.*"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+# E/F : erreurs de base, I : tri des imports, B : bugs fréquents,
+# UP : syntaxe Python moderne, SIM : simplifications.
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.isort]
+# Le dossier local "alembic/" (migrations) ne doit pas masquer le paquet alembic.
+known-third-party = ["alembic"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Depends() en valeur par défaut est l'idiome FastAPI.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -p no:cacheprovider"
