@@ -1,0 +1,581 @@
+# Les 107 valeurs opening_hours distinctes du run réel 20261206T121825Z (149 lieux),
+# avec le classement attendu, relu manuellement en revue E4.
+# Sert de test de non-régression : la bibliothèque ou une correction qui changerait le sens
+# d'une de ces valeurs fait échouer tests/unit/test_hours_real_values.py.
+# Champs : raw (valeur OSM brute), places (nombre de lieux), parse_status, corrections, warnings.
+run_id: 20261206T121825Z
+values:
+- raw: 08:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 09:00-12:30; 14:30-18:00
+  parse_status: parsed_with_corrections
+  corrections:
+  - selectorless_rules_joined
+  warnings: []
+  places: 1
+- raw: 09:00-18:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 09:00-21:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 09:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 09:00-23:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 11:00-01:30
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: 11:00-20:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 11:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 11:00-26:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: 12:00-15:00;19:30-23:00
+  parse_status: parsed_with_corrections
+  corrections:
+  - selectorless_rules_joined
+  warnings: []
+  places: 1
+- raw: 12:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 12:30-14:30; 19:30-22:30
+  parse_status: parsed_with_corrections
+  corrections:
+  - selectorless_rules_joined
+  warnings: []
+  places: 1
+- raw: 12:30-16:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 17:00 - 02:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: 17:00+
+  parse_status: parsed_with_corrections
+  corrections:
+  - open_end_unknown
+  warnings:
+  - open_end
+  places: 1
+- raw: 18:00-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: 19:30+
+  parse_status: parsed_with_corrections
+  corrections:
+  - open_end_unknown
+  warnings:
+  - open_end
+  places: 1
+- raw: 20:00+
+  parse_status: parsed_with_corrections
+  corrections:
+  - open_end_unknown
+  warnings:
+  - open_end
+  places: 1
+- raw: 24/7
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 9
+- raw: 24/7 closed
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - always_closed
+  places: 1
+- raw: Mo, Tu, Th-Su 12:00-16:00, 19:00-23:00
+  parse_status: parsed_with_corrections
+  corrections:
+  - weekday_list_spaces
+  warnings: []
+  places: 1
+- raw: Mo, We 11:30-17:00, 19:00-22:00; Tu 11:30-16:00
+  parse_status: parsed_with_corrections
+  corrections:
+  - weekday_list_spaces
+  warnings: []
+  places: 1
+- raw: Mo-Sa 07:00-21:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 08:00-18:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 08:30-18:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 09:00-17:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 09:00-23:00; Su 09:00-18:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 12:00-15:00, 19:00-23:00; Su 12:00-16:00, 19:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 12:00-15:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 12:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 12:30-22:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Sa 20:00-03:00; Su 20:00-00:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  - overnight_uncertain
+  places: 1
+- raw: Mo-Su 06:00-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 06:30-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 07:00-01:30
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 07:00-02:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 07:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 3
+- raw: Mo-Su 07:30-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 08:00-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 3
+- raw: Mo-Su 08:00-01:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 08:00-20:00; "Ramadan 09:00-17:00"
+  parse_status: parsed_with_corrections
+  corrections:
+  - detached_comment
+  warnings:
+  - comment
+  places: 1
+- raw: Mo-Su 08:00-21:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 2
+- raw: Mo-Su 08:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 08:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 2
+- raw: Mo-Su 08:30-20:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 08:30-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 09:00-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 2
+- raw: Mo-Su 09:00-01:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 09:00-02:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 09:00-17:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 2
+- raw: Mo-Su 09:00-18:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 09:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 3
+- raw: Mo-Su 09:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 3
+- raw: Mo-Su 09:30-18:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 09:30-19:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 09:30-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 10:00-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 4
+- raw: Mo-Su 10:00-06:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 10:00-15:00,19:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 10:00-18:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 10:00-19:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 2
+- raw: Mo-Su 10:00-21:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 10:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 3
+- raw: Mo-Su 10:00-22:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 10:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 3
+- raw: Mo-Su 10:30-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 11:00-02:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 2
+- raw: Mo-Su 11:00-19:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 11:00-21:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 11:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 11:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 4
+- raw: Mo-Su 11:30-02:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 12:00-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 5
+- raw: Mo-Su 12:00-01:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 12:00-03:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 12:00-16:30, 18:30-21:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 12:00-20:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 12:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 12:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 3
+- raw: Mo-Su 12:00-24:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 2
+- raw: Mo-Su 12:30-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 18:00-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Mo-Su 19:00-01:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Su 19:30-01:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: Mo-Th, Sa 09:00-19:00; Fr 15:00-19:00
+  parse_status: parsed_with_corrections
+  corrections:
+  - weekday_list_spaces
+  warnings: []
+  places: 1
+- raw: Mo-Th,Sa-Su 11:30-01:30; Fr 11:30-12:10,13:05-01:30
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  - overnight_uncertain
+  places: 1
+- raw: 'Oct-Apr: 08:00-17:30; May-Sep: 08:00-18:00'
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - seasonal
+  places: 1
+- raw: Su-Fr 09:00-03:00; Sa 09:00-03:30
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  - overnight_uncertain
+  places: 1
+- raw: Su-Fr 12:00-23:00; Sa 12:00-24:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Su-Sa 08:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Su-Sa 10:00-19:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Su-Sa 11:30-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Th-Tu 10:00-18:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Th-Tu 10:00-18:00; We off
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Th-Tu 12:00-14:30,18:30-21:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Tu-Su 10:00-17:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 2
+- raw: Tu-Su 10:00-18:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 3
+- raw: Tu-Su 12:00-14:30,19:30-23:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Tu-Su 12:00-17:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Tu-Su 12:00-22:30; Mo 16:00-22:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Tu-Su 17:00-22:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Tu-Su 19:00-00:00
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: Tu-Su 19:00-01:00
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - overnight
+  places: 1
+- raw: We-Mo
+  parse_status: uninterpretable
+  corrections: []
+  warnings: []
+  places: 1
+- raw: We-Mo 11:00-17:00, 18:00-22:30
+  parse_status: parsed
+  corrections: []
+  warnings: []
+  places: 1
+- raw: sunrise-sunset
+  parse_status: parsed
+  corrections: []
+  warnings:
+  - sun_events
+  places: 1

@@ -1,6 +1,6 @@
 """Interface en ligne de commande du pipeline : python -m etl <commande>.
 
-Chaque étape du pipeline ajoutera sa sous-commande (extract, transform, enrich, load).
+Chaque étape du pipeline ajoute sa sous-commande (extract, transform, hours, enrich, load).
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from etl.extract.command import add_extract_arguments, run_extract
+from etl.hours.command import add_hours_arguments, run_hours_command
 from etl.settings import CONFIG_DIR_ENV, ConfigError, EtlConfig, load_etl_config
 from etl.transform.command import add_transform_arguments, run_transform_command
 
@@ -65,6 +66,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_transform_arguments(transform_cmd)
     transform_cmd.set_defaults(handler=run_transform_command)
+
+    hours_cmd = commands.add_parser(
+        "hours",
+        parents=[common],
+        help="interpréter les horaires d'ouverture des lieux nettoyés",
+        description="Lit les lieux nettoyés (E3, lecture seule) et écrit les horaires "
+        "interprétés et un rapport dans data/processed/<identifiant>/hours/.",
+    )
+    add_hours_arguments(hours_cmd)
+    hours_cmd.set_defaults(handler=run_hours_command)
     return parser
 
 
