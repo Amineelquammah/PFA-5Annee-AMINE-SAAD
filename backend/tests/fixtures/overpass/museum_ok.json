@@ -1,0 +1,40 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.7 375dc00a",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-06T08:59:21Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+    {
+      "type": "node",
+      "id": 1000000001,
+      "lat": 31.6316,
+      "lon": -7.9851,
+      "tags": {
+        "name": "Musée de Marrakech",
+        "name:ar": "متحف مراكش",
+        "tourism": "museum",
+        "opening_hours": "Mo-Su 09:00-18:00",
+        "wikidata": "Q0000001"
+      }
+    },
+    {
+      "type": "way",
+      "id": 2000000002,
+      "center": {"lat": 31.6230, "lon": -7.9840},
+      "tags": {"name": "Dar Si Said", "tourism": "museum", "historic": "palace"}
+    },
+    {
+      "type": "relation",
+      "id": 3000000003,
+      "center": {"lat": 31.6420, "lon": -8.0030},
+      "tags": {"name": "Musée Yves Saint Laurent", "tourism": "museum"}
+    },
+    {
+      "type": "way",
+      "id": 2000000004,
+      "tags": {"name": "Galerie sans centre", "tourism": "gallery"}
+    }
+  ]
+}

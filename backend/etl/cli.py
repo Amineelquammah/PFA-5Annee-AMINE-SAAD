@@ -10,6 +10,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from etl.extract.command import add_extract_arguments, run_extract
 from etl.settings import CONFIG_DIR_ENV, ConfigError, EtlConfig, load_etl_config
 
 ESTIMATE_LABEL = "(estimé)"
@@ -43,6 +44,16 @@ def build_parser() -> argparse.ArgumentParser:
         "puis affiche un résumé.",
     )
     config_cmd.set_defaults(handler=run_config)
+
+    extract_cmd = commands.add_parser(
+        "extract",
+        parents=[common],
+        help="collecter les lieux depuis Overpass API (données brutes)",
+        description="Collecte une requête par catégorie et sauvegarde chaque réponse brute "
+        "dans data/raw/<identifiant>/ (reprise possible avec --resume).",
+    )
+    add_extract_arguments(extract_cmd)
+    extract_cmd.set_defaults(handler=run_extract)
     return parser
 
 

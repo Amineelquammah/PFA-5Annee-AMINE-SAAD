@@ -1,0 +1,23 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.7 375dc00a",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-06T08:59:21Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+    {
+      "type": "way",
+      "id": 2000000002,
+      "center": {"lat": 31.6230, "lon": -7.9840},
+      "tags": {"name": "Dar Si Said", "tourism": "museum", "historic": "palace"}
+    },
+    {
+      "type": "node",
+      "id": 1000000005,
+      "lat": 31.6178,
+      "lon": -7.9893,
+      "tags": {"name": "Bab Agnaou", "historic": "city_gate"}
+    }
+  ]
+}
