@@ -9,3 +9,5 @@ geoalchemy2==0.21.0
 alembic==1.20.1
 pyyaml==6.0.4
 httpx==0.29.0
+# Analyse des horaires d'ouverture OSM (étape E4, voir docs/adr/005-interpretation-horaires.md)
+opening-hours-py==2.1.6

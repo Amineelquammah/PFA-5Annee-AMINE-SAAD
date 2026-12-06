@@ -12,7 +12,7 @@ Construire, de façon reproductible, un catalogue de **100 à 300 lieux touristi
 ```
 Overpass API ──► extract ──► data/raw/        (JSON brut, par lot, reprise possible)      E2
                  transform ─► data/processed/  (nettoyé, catégorisé, sans doublon)          E3
-                 horaires  ─► statut de fiabilité des horaires (app/domain)                 E4
+                 hours ─────► data/processed/  (horaires interprétés, fiabilité)            E4
                  enrich ────► data/processed/  (valeurs par défaut, scores, sélection)      E5
                  load ──────► PostgreSQL/PostGIS (idempotent)                               E6
 ```
@@ -46,12 +46,19 @@ backend/etl/
 │   ├── output.py          écriture déterministe des sorties
 │   ├── service.py         orchestration (conservation vérifiée)
 │   └── command.py         sous-commande transform et rapport affiché
+├── hours/               E4 : horaires d'ouverture (logique dans app/domain/opening_hours/)
+│   ├── service.py         lecture d'E3, analyse de chaque lieu, rapport, conservation vérifiée
+│   └── command.py         sous-commande hours et rapport affiché
 └── config/
     ├── pipeline.yaml          paramètres techniques
     ├── categories.yaml        catégories et règles OpenStreetMap
     ├── curation.yaml          règles de sélection du catalogue
     └── review_decisions.yaml  décisions humaines sur les doublons ambigus (E3)
 ```
+
+La logique des horaires est dans `backend/app/domain/opening_hours/` pour être réutilisée par l'API :
+`corrections.py` (corrections tracées), `analyzer.py` (classement, grille hebdomadaire),
+`evaluation.py` (ouvert / fermé / inconnu à une date), `schema.py` (structure produite).
 
 ## Configuration
 
@@ -369,6 +376,43 @@ affiche `name:fr`. Les deux noms et leur provenance sont conservés (`variants`,
 
 Ces volumes restent **avant sélection** : le catalogue final de 100 à 300 lieux est construit en E5.
 
+## Horaires d'ouverture (E4) : `python -m etl hours`
+
+Formats pris en charge, corrections, sémantique et limites : voir
+[opening-hours.md](opening-hours.md). Choix de la bibliothèque : [ADR 005](adr/005-interpretation-horaires.md).
+
+### Principes
+
+- l'entrée `clean/places.json` est **lue seulement** ; son empreinte SHA-256 est enregistrée et
+  vérifiée après l'écriture ;
+- **conservation** : chaque lieu d'entrée a exactement un enregistrement en sortie ;
+- la valeur OSM brute est conservée ; chaque correction est tracée (nom, avant, après) ;
+- **inconnu ne veut jamais dire fermé** ; aucun horaire de repli n'est appliqué ;
+- sorties déterministes : la grille hebdomadaire dépend de la date des données
+  (`osm_data_as_of`), pas de l'horloge.
+
+### Sorties
+
+```
+backend/data/processed/<collecte>/hours/   (ignoré par Git)
+├── places_hours.json   un enregistrement par lieu : analyse des horaires + attribut E3 d'origine
+└── hours_report.json   entrées et empreintes, statuts, catégories, corrections, avertissements,
+                        valeurs non interprétées, vérification de conservation
+```
+
+### Résultat sur la collecte réelle `20261206T121825Z`
+
+- 823 lieux, dont 149 avec un tag `opening_hours` (107 valeurs distinctes) ;
+- `parsed` 138, `parsed_with_corrections` 10, `uninterpretable` 1 (`We-Mo`), `invalid_syntax` 0,
+  `missing` 674 ;
+- `hours_status` : `osm_parsed` 148, `osm_unparsed` 1, `unknown` 674 ;
+- corrections : `weekday_list_spaces` 3, `detached_comment` 1, `selectorless_rules_joined` 3,
+  `open_end_unknown` 3 ;
+- 9 lieux 24 h/24, 1 toujours fermé, 20 passages de minuit (dont 3 `overnight_uncertain`),
+  12 lieux avec au moins une pause dans la journée, 2 horaires variables dans l'année (saisons, soleil) ;
+- deux exécutions produisent des fichiers identiques ; les sorties E3 et les données brutes sont
+  inchangées.
+
 ## Commandes
 
 Elles s'exécutent dans le conteneur `api` :
@@ -381,6 +425,8 @@ docker compose run --rm api python -m etl extract                  # nouvelle co
 docker compose run --rm api python -m etl extract --resume latest  # reprendre la dernière
 docker compose run --rm api python -m etl transform                # nettoyer la dernière collecte
 docker compose run --rm api python -m etl transform --run 20261206T121825Z
+docker compose run --rm api python -m etl hours                    # horaires de la dernière sortie E3
+docker compose run --rm api python -m etl hours --run 20261206T121825Z
 ```
 
 Une collecte en cours s'interrompt proprement avec `Ctrl+C`. La commande affiche alors la ligne à
@@ -391,7 +437,7 @@ Le dossier de configuration peut aussi être fourni par la variable d'environnem
 | Code de sortie | Signification |
 |---|---|
 | 0 | Succès |
-| 1 | Configuration invalide ; collecte introuvable, incomplète ou corrompue ; `review_decisions.yaml` mal formé |
+| 1 | Configuration invalide ; collecte introuvable, incomplète ou corrompue ; `review_decisions.yaml` mal formé ; sortie E3 introuvable ou incohérente (`hours`) |
 | 2 | Commande mal utilisée |
 | 3 | Collecte incomplète : au moins un lot en échec, à relancer avec `--resume` |
 | 130 | Collecte interrompue par l'utilisateur (`Ctrl+C`) |
@@ -404,6 +450,10 @@ docker compose run --rm api pytest tests/unit
 
 Les tests unitaires du pipeline n'utilisent ni le réseau ni la base de données. Les réponses
 d'Overpass sont simulées avec `respx`, à partir de fichiers dans `tests/fixtures/overpass/`.
+
+Les 107 valeurs `opening_hours` réelles et leur classement attendu, relu en revue, sont versionnés
+dans `tests/fixtures/hours/real_values.yaml`. Une mise à jour de la bibliothèque, ou une correction
+qui changerait le sens d'une de ces valeurs, fait échouer les tests.
 
 Un test sur un vrai serveur Overpass, avec une seule petite requête, est exclu par défaut. Il se
 lance manuellement :
