@@ -12,6 +12,7 @@ from pathlib import Path
 
 from etl.extract.command import add_extract_arguments, run_extract
 from etl.settings import CONFIG_DIR_ENV, ConfigError, EtlConfig, load_etl_config
+from etl.transform.command import add_transform_arguments, run_transform_command
 
 ESTIMATE_LABEL = "(estimé)"
 ASSUMPTION_LABEL = "(hypothèse)"
@@ -54,6 +55,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_extract_arguments(extract_cmd)
     extract_cmd.set_defaults(handler=run_extract)
+
+    transform_cmd = commands.add_parser(
+        "transform",
+        parents=[common],
+        help="nettoyer, normaliser et dédoublonner une collecte (données traitées)",
+        description="Lit une collecte brute (lecture seule) et écrit les lieux nettoyés, "
+        "les rejets, les doublons et un rapport dans data/processed/<identifiant>/clean/.",
+    )
+    add_transform_arguments(transform_cmd)
+    transform_cmd.set_defaults(handler=run_transform_command)
     return parser
 
 

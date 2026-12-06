@@ -45,6 +45,11 @@ dedup:
   max_distance_m: 50
   min_name_similarity: 0.85
   require_same_category: true
+  # Zone AMBIGUË (E3) : paires conservées séparément et listées pour revue humaine
+  # (review_decisions.yaml), JAMAIS fusionnées automatiquement :
+  # noms proches (>= review_name_similarity) ou noms similaires jusqu'à review_max_distance_m.
+  review_name_similarity: 0.70
+  review_max_distance_m: 150
 
 # Chemins relatifs au dossier backend/ (ignorés par Git).
 paths:
