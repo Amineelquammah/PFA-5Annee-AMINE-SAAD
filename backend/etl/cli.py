@@ -1,0 +1,128 @@
+"""Interface en ligne de commande du pipeline : python -m etl <commande>.
+
+Chaque étape du pipeline ajoutera sa sous-commande (extract, transform, enrich, load).
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from etl.settings import CONFIG_DIR_ENV, ConfigError, EtlConfig, load_etl_config
+
+ESTIMATE_LABEL = "(estimé)"
+ASSUMPTION_LABEL = "(hypothèse)"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--config-dir",
+        type=Path,
+        default=None,
+        metavar="DOSSIER",
+        help=f"dossier des fichiers YAML (défaut : etl/config, ou variable {CONFIG_DIR_ENV})",
+    )
+
+    parser = argparse.ArgumentParser(
+        prog="python -m etl",
+        description="Pipeline de données touristiques de Marrakech "
+        "(OpenStreetMap -> PostgreSQL/PostGIS).",
+    )
+    commands = parser.add_subparsers(
+        dest="command", required=True, metavar="COMMANDE", title="commandes"
+    )
+
+    config_cmd = commands.add_parser(
+        "config",
+        parents=[common],
+        help="valider la configuration et afficher un résumé",
+        description="Valide pipeline.yaml, categories.yaml et curation.yaml, "
+        "puis affiche un résumé.",
+    )
+    config_cmd.set_defaults(handler=run_config)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        config = load_etl_config(args.config_dir)
+    except ConfigError as exc:
+        print("Configuration invalide :", file=sys.stderr)
+        for message in exc.errors:
+            print(f"  - {message}", file=sys.stderr)
+        return 1
+    return args.handler(config, args)
+
+
+def run_config(config: EtlConfig, args: argparse.Namespace) -> int:
+    print(format_summary(config))
+    return 0
+
+
+def format_summary(config: EtlConfig) -> str:
+    pipeline = config.pipeline
+    bbox = pipeline.area.bbox
+    overpass = pipeline.overpass
+    dedup = pipeline.dedup
+    curation = config.curation
+    targets = curation.diversity.per_category
+
+    dedup_rule = (
+        f"distance <= {dedup.max_distance_m:g} m ET similarité des noms >= "
+        f"{dedup.min_name_similarity:g}"
+    )
+    if dedup.require_same_category:
+        dedup_rule += " ET même catégorie"
+
+    lines = [
+        f"Configuration valide ({config.config_dir})",
+        "",
+        f"Zone       : {pipeline.area.name} "
+        f"(sud {bbox.south}, ouest {bbox.west}, nord {bbox.north}, est {bbox.east})",
+        f"Overpass   : {len(overpass.endpoints)} serveur(s), délai {overpass.query_timeout_s} s, "
+        f"{overpass.max_retries} nouvelles tentatives max, "
+        f"pause {overpass.pause_between_queries_s:g} s entre requêtes",
+        *(f"             - {url}" for url in overpass.endpoints),
+        "Collecte   : une requête par catégorie, reprise après interruption : "
+        + ("oui" if pipeline.collection.resumable else "non"),
+        f"Doublons   : fusion seulement si {dedup_rule}",
+        f"Données    : {config.raw_dir} (brutes), {config.processed_dir} (traitées)",
+        "",
+        f"Catégories ({len(config.categories.categories)}), par priorité :",
+        f"  {'prio':>4}  {'code':<17} {'libellé':<27} {'durée':<16} {'coût':<17} "
+        f"{'horaires de repli':<31} {'règles':>6}  objectif (min-max)",
+    ]
+    for category in config.categories.by_priority():
+        defaults = category.estimated_defaults
+        target = targets[category.code]
+        duration = f"{defaults.visit_duration_min} min {ESTIMATE_LABEL}"
+        cost = f"{defaults.cost_mad} MAD {ESTIMATE_LABEL}"
+        hours = f"{category.fallback_opening_hours.value} {ASSUMPTION_LABEL}"
+        lines.append(
+            f"  {category.priority:>4}  {category.code:<17} {category.name_fr:<27} "
+            f"{duration:<16} {cost:<17} {hours:<31} {len(category.osm_rules):>6}  "
+            f"{target.target} ({target.min}-{target.max})"
+        )
+
+    lines += [
+        "",
+        f"  {ESTIMATE_LABEL}    valeur par défaut ESTIMÉE, utilisée uniquement si la donnée réelle "
+        "manque ; jamais présentée comme vérifiée.",
+        f"  {ASSUMPTION_LABEL} horaires SUPPOSÉS, appliqués uniquement si les horaires réels sont "
+        "inconnus,",
+        "               comme contrainte souple avec avertissement. "
+        "Un horaire inconnu n'est jamais traité comme « fermé ».",
+        "",
+        f"Sélection  : {curation.catalogue.min_total} à {curation.catalogue.max_total} lieux "
+        f"(objectif {curation.catalogue.target_total}), "
+        f"qualité minimale {curation.min_quality:g} (seuil strict)",
+        f"             classement = {curation.ranking.quality:g} x qualité + "
+        f"{curation.ranking.popularity:g} x popularité ; "
+        f"part max par catégorie {curation.diversity.max_share_per_category:.0%}",
+        "             objectifs par catégorie indicatifs : la qualité et la diversité priment.",
+    ]
+    return "\n".join(lines)

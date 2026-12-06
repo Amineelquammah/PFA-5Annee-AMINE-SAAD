@@ -1,0 +1,33 @@
+# Règles de sélection du catalogue (appliquées à l'étape d'enrichissement / sélection).
+#
+# Principe : la QUALITÉ et la DIVERSITÉ priment sur le respect strict des objectifs.
+#   - min_quality est un seuil STRICT : un lieu en dessous n'est jamais retenu,
+#     même si sa catégorie n'atteint pas son minimum (le manque est signalé dans le rapport).
+#   - per_category.min / target sont des OBJECTIFS indicatifs.
+#   - per_category.max et max_share_per_category sont des PLAFONDS pour garantir la diversité.
+version: 1
+
+catalogue:
+  min_total: 100
+  target_total: 220
+  max_total: 300
+
+min_quality: 0.35
+
+# Score de classement : quality × poids + popularity × poids (la somme des poids doit valoir 1).
+ranking:
+  quality: 0.6
+  popularity: 0.4
+
+diversity:
+  max_share_per_category: 0.30
+  per_category:
+    museum:           {min: 8,  target: 20, max: 35}
+    religious_site:   {min: 3,  target: 10, max: 15}
+    hammam_spa:       {min: 3,  target: 10, max: 20}
+    monument:         {min: 15, target: 40, max: 60}
+    garden_park:      {min: 5,  target: 15, max: 25}
+    square_viewpoint: {min: 5,  target: 15, max: 25}
+    souk_craft:       {min: 8,  target: 25, max: 40}
+    restaurant:       {min: 20, target: 55, max: 80}
+    cafe:             {min: 10, target: 30, max: 45}
