@@ -2,14 +2,20 @@
 # Validé au démarrage par etl/settings.py : une erreur ici est signalée avec le fichier et le champ.
 version: 1
 
-# Zone couverte : médina, Guéliz, Hivernage, Palmeraie, Menara.
+# ZONE DE COLLECTE (rectangle) : englobe la commune de Marrakech
+# (relation OSM 2799538, admin_level=8 ; emprise vérifiée le 2026-12-04 :
+#  S 31.5442, O -8.0893, N 31.7104, E -7.8847), arrondie vers l'extérieur.
+# Ce n'est PAS la limite administrative exacte : quelques lieux hors commune,
+# situés dans les angles du rectangle, peuvent être collectés.
+# Couvre : médina, Guéliz, Hivernage, Palmeraie, Menara, Agdal.
+# Exclut volontairement : Agafay, Ourika, Atlas.
 area:
   name: Marrakech
   bbox:
-    south: 31.57
-    west: -8.08
-    north: 31.70
-    east: -7.93
+    south: 31.54
+    west: -8.09
+    north: 31.72
+    east: -7.88
 
 overpass:
   # Serveurs essayés dans l'ordre ; le suivant est utilisé si le précédent échoue.

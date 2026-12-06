@@ -24,4 +24,6 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra -p no:cacheprovider"
+# Les tests "live" (vrais serveurs Overpass) sont exclus par défaut : pytest -m live pour les lancer.
+addopts = "-ra -p no:cacheprovider -m 'not live'"
+markers = ["live: test qui appelle un vrai service externe (réseau requis, lancé manuellement)"]

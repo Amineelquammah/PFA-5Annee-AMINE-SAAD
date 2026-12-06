@@ -1,0 +1,3 @@
+# 502 Gateway Timeout
+
+This Overpass API server is currently at capacity. All query workers are busy and the request queue is full.
