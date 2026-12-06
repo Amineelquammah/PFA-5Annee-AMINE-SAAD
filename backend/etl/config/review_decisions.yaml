@@ -1,0 +1,23 @@
+# Décisions humaines sur les doublons AMBIGUS signalés par `python -m etl transform`
+# (data/processed/<collecte>/clean/duplicates.json, section "ambiguous").
+#
+# Sans décision, les lieux d'un cas ambigu restent SÉPARÉS : rien n'est fusionné ni supprimé
+# automatiquement. Chaque décision est tracée dans report.json.
+#
+#   decisions:
+#     - members: [node/3498493255, node/3498492938]
+#       action: merge            # merge : fusionner | keep_separate : garder séparés
+#       reason: "même établissement, vérifié sur place le 2026-12-10"
+#
+# Une décision qui cite un élément absent de la collecte (ou rejeté) n'est pas appliquée et
+# produit un avertissement. Un fichier mal formé arrête la commande.
+version: 1
+decisions:
+  # Revue des 11 fusions automatiques de la collecte 20261206T121825Z (validée le 2026-12-06) :
+  # 9 fusions conservées, ces 2 fusions annulées.
+  - members: [node/11418290170, node/11418291869]
+    action: keep_separate
+    reason: "« Fish Restaurant » est une description ; aucun tag ne confirme qu'il s'agit du même lieu"
+  - members: [node/11705006969, node/11705006970]
+    action: keep_separate
+    reason: "nœuds créés à la suite à 40 m ; aucun tag ne confirme qu'il s'agit du même lieu"

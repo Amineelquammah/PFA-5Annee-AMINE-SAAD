@@ -128,6 +128,19 @@ class DedupSettings(FrozenModel):
     # Seuil minimal 0.5 : interdit une configuration qui fusionnerait sur la seule proximité.
     min_name_similarity: float = Field(ge=0.5, le=1)
     require_same_category: bool
+    # Zone AMBIGUË (étape E3) : paires signalées pour revue humaine, jamais fusionnées.
+    review_name_similarity: float = Field(default=0.70, ge=0.5, le=1)
+    review_max_distance_m: float = Field(default=150, gt=0, le=1000)
+
+    @model_validator(mode="after")
+    def _check_review_zone(self) -> DedupSettings:
+        if self.review_name_similarity > self.min_name_similarity:
+            raise ValueError(
+                "review_name_similarity doit être inférieur ou égal à min_name_similarity"
+            )
+        if self.review_max_distance_m < self.max_distance_m:
+            raise ValueError("review_max_distance_m doit être supérieur ou égal à max_distance_m")
+        return self
 
 
 class PathsSettings(FrozenModel):

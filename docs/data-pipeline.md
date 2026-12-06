@@ -1,6 +1,6 @@
 # Pipeline de données touristiques
 
-> État : **étapes E1 (préparation) et E2 (collecte Overpass)**. Ce document sera complété à chaque étape de la semaine 2.
+> État : **étapes E1 (préparation), E2 (collecte Overpass) et E3 (nettoyage et dédoublonnage)**. Ce document sera complété à chaque étape de la semaine 2.
 
 ## Objectif
 
@@ -35,10 +35,22 @@ backend/etl/
 │   ├── elements.py        relecture des fichiers bruts (coordonnées, tags, fusion par identifiant OSM)
 │   ├── service.py         orchestration d'une collecte (testable sans réseau)
 │   └── command.py         sous-commande extract et rapport affiché
+├── transform/           E3 : nettoyage, normalisation et dédoublonnage
+│   ├── provenance.py      origine, source et dates de chaque valeur
+│   ├── names.py           nettoyage des noms, nom affiché, clés de comparaison, similarité
+│   ├── classify.py        tags OSM -> catégorie métier (règles d'E1)
+│   ├── geo.py             validation des coordonnées, distance, recherche des voisins
+│   ├── validate.py        élément -> candidat ou rejet motivé ; attributs facultatifs
+│   ├── dedup.py           fusion sûre / ambiguë / distincts, fusion traçable
+│   ├── decisions.py       décisions humaines sur les cas ambigus
+│   ├── output.py          écriture déterministe des sorties
+│   ├── service.py         orchestration (conservation vérifiée)
+│   └── command.py         sous-commande transform et rapport affiché
 └── config/
-    ├── pipeline.yaml    paramètres techniques
-    ├── categories.yaml  catégories et règles OpenStreetMap
-    └── curation.yaml    règles de sélection du catalogue
+    ├── pipeline.yaml          paramètres techniques
+    ├── categories.yaml        catégories et règles OpenStreetMap
+    ├── curation.yaml          règles de sélection du catalogue
+    └── review_decisions.yaml  décisions humaines sur les doublons ambigus (E3)
 ```
 
 ## Configuration
@@ -66,7 +78,8 @@ Aucune étape ne peut donc la modifier par erreur.
 
 **Règle de dédoublonnage :** deux lieux ne sont **jamais** fusionnés sur la seule proximité. Il faut à la
 fois une distance faible, des noms similaires et la même catégorie. La configuration refuse une
-similarité minimale des noms inférieure à 0,5.
+similarité minimale des noms inférieure à 0,5. Les seuils `review_*` délimitent la zone **ambiguë**
+(voir E3) : elle doit être plus large que la zone de fusion, ce que la validation vérifie.
 
 ### `categories.yaml` : catégories et règles OSM
 
@@ -216,6 +229,146 @@ Collecte interrompue après le premier lot, puis reprise avec `--resume latest` 
 
 Ces volumes sont **bruts** : la sélection de 100 à 300 lieux a lieu en E5.
 
+## Nettoyage et dédoublonnage (E3) : `python -m etl transform`
+
+### Principes
+
+- **Les données brutes sont seulement lues.** Les empreintes SHA-256 sont vérifiées à la lecture.
+  Une collecte incomplète est refusée.
+- **Rien ne disparaît en silence.** Chaque élément OSM d'entrée apparaît exactement une fois en
+  sortie, comme source d'un lieu ou comme rejet motivé. Sinon le traitement s'arrête avant
+  d'écrire quoi que ce soit.
+- **Rien n'est inventé.** Aucune description, aucun tarif, aucune durée, aucun horaire supposé.
+  Les valeurs estimées d'E1 ne sont pas appliquées en E3. `opening_hours` est transmis **brut**
+  à E4.
+- **Le traitement est reproductible.** Mêmes données brutes et même configuration donnent les mêmes
+  octets en sortie : aucune date d'exécution dans les fichiers, tri stable.
+
+### Étapes
+
+1. **Lecture** de tous les lots, y compris les éléments sans coordonnées. Un élément présent dans
+   plusieurs lots est réuni sur son identifiant OSM et garde **les dates de chaque lot**.
+2. **Validation**. Le premier motif rencontré est retenu (voir le tableau ci-dessous).
+3. **Classification** recalculée à partir des tags avec les règles d'E1. La plus petite priorité
+   l'emporte, les autres catégories restent comme catégories secondaires.
+4. **Noms** nettoyés et normalisés.
+5. **Dédoublonnage**, puis fusion traçable des doublons certains.
+
+### Motifs de rejet : données manquantes, invalides ou exclusions
+
+| Motif | Nature | Exemple |
+|---|---|---|
+| `malformed` | invalide | type OSM inconnu, identifiant absent |
+| `coord_missing` | **manquante** | voie sans `center` |
+| `coord_invalid` | invalide | NaN, hors limites, (0, 0) |
+| `outside_area` | invalide | centre d'une voie hors de la zone de la collecte |
+| `not_classifiable` | exclusion | aucune règle de `categories.yaml` ne correspond |
+| `lifecycle` | exclusion | `disused:*`, `abandoned:*`, `demolished:*`, `was:*`, `construction:*`… |
+| `not_accessible` | exclusion | `access=private` ou `access=no` |
+| `name_missing` | **manquante** | aucun tag `name`, `name:fr`, `name:en`, `name:ar` |
+| `name_invalid` | invalide | le nom existe mais se réduit à un seul mot générique (« Café », « Musée »), à la ville (« مراكش »), à une voie (« شارع بمراكش ») ou à moins de deux lettres |
+
+Chaque rejet est écrit dans `rejected.json`, avec ses tags d'origine et ses lots.
+
+### Noms
+
+- **Nettoyage** : Unicode NFC, caractères invisibles et de contrôle supprimés, espaces regroupés,
+  apostrophes et guillemets uniformisés.
+- **Noms bilingues** : un `name` qui contient les deux écritures (« Bab Agnaou باب أكناو ») est
+  séparé. La partie arabe sert de nom arabe si `name:ar` est absent. La partie latine n'est
+  **pas** supposée française.
+- **Nom affiché**, dans l'ordre : `name:fr`, partie latine de `name`, `name:en`, `name`, `name:ar`.
+- **Casse** : seulement pour un nom écrit entièrement en majuscules (« CAFE INWA » → « Cafe
+  Inwa »). Les sigles sont conservés (« KFC »).
+- **Traçabilité** : la valeur brute, la source et les transformations appliquées (`changes`)
+  sont toujours conservées.
+- **Nom fait de plusieurs mots génériques** (« Bazaar Cafe ») : il peut s'agir d'un vrai
+  établissement. Le lieu est conservé, avec l'avertissement `generic_name`.
+- **Comparaison** : clé sans accents ni ponctuation. Pour l'arabe : diacritiques supprimés,
+  `أإآ` → `ا`, `ة` → `ه`, `ى` → `ي`. La similarité est calculée avec `difflib`, avec et sans
+  ordre des mots, et **uniquement entre variantes de même écriture**.
+
+### Attributs et provenance
+
+Chaque lieu porte 11 attributs suivis : `opening_hours`, `website`, `phone`, `email`, `wikidata`,
+`wikipedia`, `description`, `fee`, `charge`, `cuisine` et `street`. Pour chacun :
+
+- `status` : `present`, `missing` (aucun tag) ou `invalid` (tag présent mais inexploitable,
+  par exemple `wikidata=foo`). Un attribut manquant ou invalide ne provoque **jamais** de rejet ;
+- `raw` : la valeur OSM d'origine, toujours conservée ;
+- `provenance` : `origin` (`osm` en E3 ; `manual`, `external`, `estimated` et `assumed` sont
+  réservés aux étapes suivantes), `source` (`osm:node/123`) et `collections` (lot,
+  `retrieved_at`, `osm_data_as_of`) ;
+- `alternatives` : les valeurs non retenues, avec leur propre provenance.
+
+### Dédoublonnage : trois issues
+
+Seules les paires proches (≤ `review_max_distance_m`) ou partageant le même `wikidata` sont
+comparées, grâce à un index en grille.
+
+| Issue | Conditions |
+|---|---|
+| **Fusion sûre** | même catégorie **et** distance ≤ 50 m **et** noms similaires (≥ 0,85) **et** aucun conflit d'identifiant. Un même `wikidata` **remplace le critère du nom**, mais jamais la distance ni la catégorie |
+| **Ambiguë** | rien n'est fusionné, la paire est listée pour revue. Cas : critères de fusion réunis mais conflit (`wikidata`, domaine du site web ou téléphone différents) ; noms similaires mais catégories différentes ; même `wikidata` au-delà de 50 m ou dans une autre catégorie ; noms similaires entre 50 et 150 m ; noms proches (0,70 à 0,85) ; noms identiques une fois retirés les mots génériques |
+| **Distincts** | tous les autres cas, **y compris deux lieux à 0 m portant des noms différents** |
+
+**Garde-fou anti-chaîne** : si A ressemble à B et B à C mais pas A à C, le groupe entier devient
+ambigu (`decided_by: chain`).
+
+**Fusion traçable** :
+- le lieu principal est choisi de façon déterministe : `wikidata`, puis le plus d'attributs
+  présents, le plus de tags, relation > voie > nœud, puis le plus petit identifiant ;
+- coordonnées du lieu principal, sans moyenne ;
+- un attribut absent du lieu principal est pris dans une autre source, **avec sa provenance** ;
+- les valeurs divergentes restent dans `alternatives` (avertissement `conflict_<attribut>`) ;
+- les tags complétés sont tracés dans `tag_origins`, les tags divergents dans `tag_conflicts` ;
+- les **tags d'origine de chaque source** sont conservés intégralement dans `sources`.
+
+### Décisions humaines (`review_decisions.yaml`)
+
+```yaml
+version: 1
+decisions:
+  - members: [node/3498493255, node/3498492938]
+    action: merge            # ou keep_separate
+    reason: "même établissement, vérifié sur place"
+```
+
+- Une décision l'emporte sur la décision automatique et est tracée (`decided_by: manual`).
+- Un fichier mal formé arrête la commande (code 1).
+- Une décision qui cite un élément absent ou rejeté n'est pas appliquée et produit un
+  **avertissement** : une nouvelle collecte peut légitimement ne plus contenir un élément
+  supprimé d'OSM.
+
+### Sorties
+
+```
+backend/data/processed/<collecte>/clean/   (ignoré par Git)
+├── places.json       lieux nettoyés : nom, coordonnées, attributs avec provenance, sources
+├── rejected.json     rejets : motif, nature (missing/invalid/excluded), détail, tags, lots
+├── duplicates.json   groupes fusionnés et ambigus, avec critères mesurés et raisons
+└── report.json       empreintes des entrées, compteurs, rejets par motif et par catégorie,
+                      complétude des attributs, conflits, décisions, vérification de conservation
+```
+
+### Résultat sur la collecte réelle `20261206T121825Z`
+
+- 1 707 éléments uniques : 833 valides, 874 rejetés, **823 lieux** ;
+- **11 fusions automatiques** proposées, vérifiées une à une sur la carte : **9 conservées**,
+  **2 annulées** par des décisions `keep_separate` (« Fish Restaurant », nom descriptif sans autre
+  preuve ; « Pensee », deux nœuds créés à la suite à 40 m). Il reste **9 fusions** (10 éléments
+  absorbés) et **19 cas ambigus** à revoir ;
+- rejets : 847 `name_missing` (dont 674 jardins et parcs sans nom), 17 `not_accessible`,
+  7 `name_invalid`, 3 `outside_area` ;
+- deux exécutions produisent des fichiers identiques ; les données brutes sont inchangées.
+
+**Limite connue** : quand `name:fr` n'est pas la traduction de `name` (par exemple `name` =
+« Safra de Gueliz », `name:fr` = « Casa José », probablement un ancien nom), la règle d'ordre
+affiche `name:fr`. Les deux noms et leur provenance sont conservés (`variants`,
+`name_alternatives`, `sources`). La règle générale n'est pas modifiée à ce stade.
+
+Ces volumes restent **avant sélection** : le catalogue final de 100 à 300 lieux est construit en E5.
+
 ## Commandes
 
 Elles s'exécutent dans le conteneur `api` :
@@ -226,6 +379,8 @@ docker compose run --rm api python -m etl config
 docker compose run --rm api python -m etl config --config-dir chemin/vers/autre/config
 docker compose run --rm api python -m etl extract                  # nouvelle collecte
 docker compose run --rm api python -m etl extract --resume latest  # reprendre la dernière
+docker compose run --rm api python -m etl transform                # nettoyer la dernière collecte
+docker compose run --rm api python -m etl transform --run 20261206T121825Z
 ```
 
 Une collecte en cours s'interrompt proprement avec `Ctrl+C`. La commande affiche alors la ligne à
@@ -236,7 +391,7 @@ Le dossier de configuration peut aussi être fourni par la variable d'environnem
 | Code de sortie | Signification |
 |---|---|
 | 0 | Succès |
-| 1 | Configuration invalide, ou collecte à reprendre introuvable ou incohérente |
+| 1 | Configuration invalide ; collecte introuvable, incomplète ou corrompue ; `review_decisions.yaml` mal formé |
 | 2 | Commande mal utilisée |
 | 3 | Collecte incomplète : au moins un lot en échec, à relancer avec `--resume` |
 | 130 | Collecte interrompue par l'utilisateur (`Ctrl+C`) |
