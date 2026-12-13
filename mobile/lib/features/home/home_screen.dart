@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/routes.dart';
 import '../../core/constants/app_strings.dart';
+import 'widgets/api_status_card.dart';
 
 /// Écran d'accueil : présentation de l'application et accès aux préférences.
 class HomeScreen extends StatelessWidget {
@@ -19,7 +20,9 @@ class HomeScreen extends StatelessWidget {
           Text(AppStrings.homeWelcome, style: textTheme.headlineSmall),
           const SizedBox(height: 12),
           Text(AppStrings.homeIntro, style: textTheme.bodyLarge),
-          const SizedBox(height: 32),
+          const SizedBox(height: 24),
+          const ApiStatusCard(),
+          const SizedBox(height: 24),
           FilledButton.icon(
             onPressed: () => context.push(AppRoutes.preferences),
             icon: const Icon(Icons.tune),

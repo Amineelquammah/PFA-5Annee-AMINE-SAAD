@@ -25,6 +25,22 @@ abstract final class AppStrings {
       'et à votre temps, puis organisez vos visites dans le meilleur ordre.';
   static const homeSetPreferences = 'Définir mes préférences';
 
+  // État de l'API (accueil).
+  static const apiChecking = 'Vérification de l’API…';
+  static const apiAvailable = 'API disponible';
+  static const apiUnavailable = 'API indisponible';
+  static const apiRetry = 'Réessayer';
+  static const apiRecheck = 'Vérifier à nouveau';
+  static String apiAvailableDetail(String version, String environment) =>
+      'Version $version · environnement $environment';
+  static String apiDegraded(String components) =>
+      'Le serveur répond, mais un composant est en erreur : $components.';
+  static String apiUnreachable(String url) =>
+      'Serveur injoignable ($url). Vérifiez que le backend est démarré.';
+  static String apiHttpError(int statusCode) => 'Réponse inattendue du serveur (HTTP $statusCode).';
+  static const apiInvalidResponse = 'Réponse du serveur invalide.';
+  static const apiUnexpectedError = 'Erreur inattendue lors de la vérification.';
+
   // Contenus provisoires des écrans vides.
   static const comingSoon = 'Bientôt disponible';
   static const explorePlaceholder =
