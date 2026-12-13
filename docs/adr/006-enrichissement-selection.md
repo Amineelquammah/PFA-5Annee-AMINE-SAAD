@@ -1,0 +1,439 @@
+# ADR 006 : enrichissement des lieux et sélection du catalogue
+
+**Statut :** proposé — en attente de validation (semaine 3, étape E5)
+
+## Contexte
+Les étapes E2 à E4 ont produit, pour la collecte `20261206T121825Z`, 823 lieux nettoyés
+(`clean/places.json`), 9 fusions et 19 cas ambigus (`clean/duplicates.json`) et l'interprétation
+de leurs horaires (`hours/places_hours.json`). Aucun code ne calcule encore la qualité des données,
+la notoriété ou la sélection du catalogue : `curation.yaml` n'est lu que par `etl config`.
+
+L'audit de préparation a montré quatre difficultés :
+
+- **Déséquilibre des données OSM.** Les restaurants sont mieux renseignés (cuisine, site web,
+  horaires) que les monuments. Un seuil fondé sur la seule complétude des données garderait
+  248 restaurants sur 435 mais 4 jardins sur 23 et aucune place sur 10.
+- **Aucune popularité réelle.** Ni avis ni fréquentation ne sont disponibles.
+- **Doublons entre catégories.** Jemaa el-Fna existe comme monument (`node/3733264423`), comme
+  place (`way/1205420793`) et comme marché (`relation/7487205`). E3 ne compare que des lieux de
+  même catégorie ; seul le couple nœud/chemin est signalé comme ambigu.
+- **Lieux emblématiques absents** de la collecte : mosquée Koutoubia, medersa Ben Youssef,
+  palais El Badi, jardins de la Ménara. Les règles de collecte (`pipeline.yaml`) ne les ont pas
+  reconnus.
+
+E5 doit enrichir chaque lieu avec des valeurs dont la provenance est connue, mesurer la qualité des
+données sans rien inventer, puis sélectionner un catalogue de 100 à 300 lieux diversifié pour le
+MVP.
+
+## Décisions
+
+### D1. Qualité des données, éligibilité et pertinence touristique
+
+#### Qualité et éligibilité
+`qualité = 0,5 × fiabilité + 0,5 × complétude` (valeurs dans [0, 1]).
+
+**Fiabilité** : moyenne de deux composantes.
+
+| Composante | Valeur | Source |
+|---|---|---|
+| `name` | 1 si le nom est non vide et non générique, **quelle que soit l'écriture** (latine, arabe, tifinagh, hébreu…) ; 0 si E3 l'a marqué `generic_name` | avertissements E3 |
+| `position` | 1 pour un nœud OSM ; 0,5 pour un centre calculé (`approx_center`) | coordonnées E3 |
+
+L'avertissement `no_latin_name` n'entre pas dans le score : il reste une information d'affichage.
+
+**Complétude** : somme pondérée de valeurs **présentes dans OSM**. Une valeur estimée, supposée ou
+manquante vaut 0.
+
+| Composante | Poids | Valeur |
+|---|---|---|
+| `hours` | 0,30 | `osm_parsed` = 1 ; `osm_unparsed` = 0,25 ; `unknown` = 0 |
+| `description` | 0,20 | tag `description` présent |
+| `reference` | 0,15 | `wikidata` ou `wikipedia` présent |
+| `contact` | 0,15 | site web ou téléphone valide présent |
+| `address` | 0,10 | rue présente |
+| `practical` | 0,10 | `fee`, `charge` ou `cuisine` présent |
+
+**Éligibilité** : `eligible = qualité ≥ 0,35` (`min_quality`, inchangé). Ce seuil écarte surtout
+les lieux peu fiables, pas les lieux peu renseignés :
+
+| Profil | Fiabilité | Qualité | Éligible si | Lieux (collecte actuelle) |
+|---|---|---|---|---|
+| nom exploitable, position exacte | 1,00 | 0,500 + 0,5 × C | toujours | 733 |
+| nom exploitable, position approximative | 0,75 | 0,375 + 0,5 × C | toujours | 86 |
+| nom générique, position exacte | 0,50 | 0,250 + 0,5 × C | C ≥ 0,20 | 4 |
+| nom générique, position approximative | 0,25 | 0,125 + 0,5 × C | C ≥ 0,45 | 0 |
+
+(C = complétude.) Chaque composante est conservée dans le fichier de sortie pour expliquer le score.
+
+#### Pertinence touristique (`tourism_relevance`)
+L'éligibilité ne mesure que la qualité des données. La pertinence touristique dit si le lieu a sa
+place dans un catalogue touristique. Elle est calculée **uniquement à partir de la catégorie et de
+tags OSM observés**, sans information inventée, et ne dépend pas de `osm_notoriety_proxy`.
+
+| Valeur | Règle (appliquée dans cet ordre) |
+|---|---|
+| `not_relevant` | tag `access=private` ou `access=no` (lieu fermé au public) |
+| `service` | catégorie `restaurant` ou `cafe` : pause pendant l'itinéraire |
+| `primary` | autre catégorie avec au moins un signal touristique explicite : `tourism` ∈ {`attraction`, `museum`, `gallery`, `viewpoint`}, un tag `historic`, un tag `heritage*`, `wikidata` ou `wikipedia` |
+| `secondary` | autre catégorie sans signal explicite : l'intérêt repose sur la catégorie seule |
+
+`access=customers` n'est **pas** un motif d'exclusion : il désigne les visiteurs payants, par
+exemple pour le palais Bahia (`relation/7117612`).
+
+Une décision humaine `exclude` (D4) rend un lieu `not_relevant`, avec son motif. Les lieux
+`secondary` sélectionnés forment la liste de revue humaine avant E6 : c'est là que se trouvent les
+lieux douteux qu'aucun tag ne permet de repérer (exemple : « Palmeraie Hotel Complex », un jardin
+d'hôtel classé `garden_park`).
+
+**Candidat à la sélection** = `eligible` et `tourism_relevance ≠ not_relevant` et non écarté par
+une décision humaine. La pertinence ne modifie pas le classement.
+
+### D2. Notoriété : `osm_notoriety_proxy`
+Indice indirect calculé à partir de signaux OSM observés (somme plafonnée à 1) :
+
+| Signal | Points |
+|---|---|
+| `wikidata` présent | 0,35 |
+| `wikipedia` présent | 0,25 |
+| `tourism=attraction` | 0,15 |
+| un tag `heritage*` | 0,15 |
+| langues du nom (`name:*`) | 0,025 par langue, au plus 4 |
+
+**Ce n'est pas une popularité réelle.** Le nom `osm_notoriety_proxy` est utilisé partout
+(fichiers, base, API) avec la description « indice indirect de notoriété issu d'OpenStreetMap ».
+Le mot « popularité » n'est jamais employé seul.
+
+**Classement** : `rank_score = 0,75 × qualité + 0,25 × osm_notoriety_proxy`.
+
+La qualité domine : la notoriété ne peut faire passer un lieu devant un autre que si leur écart de
+qualité est inférieur à 0,25 / 0,75 ≈ 0,33. La validation de la configuration exige un poids de
+qualité d'au moins 0,70 et une somme des poids égale à 1. Sur la collecte actuelle, comparé à un
+classement par la qualité seule, 17 lieux sur 170 changent, surtout des souks à égalité de
+qualité.
+
+### D3. Lieux emblématiques absents
+1. **Collecte ciblée OSM**, dans une étape séparée **E2.1** qui a besoin d'un accord explicite
+   pour l'appel réseau à Overpass. La liste exacte d'identifiants OSM est validée avant la
+   collecte, puis ajoutée à `pipeline.yaml` (`targeted_elements` : `ref`, `category`, `reason`).
+   Une nouvelle collecte est lancée et E3/E4 sont rejouées. Les valeurs gardent `origin = osm` ;
+   la catégorie est marquée `classification = targeted`.
+2. **Ajout manuel en dernier recours**, seulement pour un lieu introuvable ou inexploitable dans
+   OSM, via `manual_places.yaml` (étape séparée). `source_url`, `verified_by` et `verified_at`
+   sont obligatoires et les valeurs ont `origin = manual`. **Sans source vérifiable, rien n'est
+   ajouté** : ni coordonnées, ni horaires, ni description.
+
+Lieux visés : Koutoubia (`religious_site`), Ben Youssef (`monument`), El Badi (`monument`),
+Ménara (`garden_park`). E5.0 à E5.6 n'en dépendent pas.
+
+### D4. Doublons entre catégories, cas ambigus et décisions humaines
+1. **Un seul membre par groupe ambigu** entre dans le catalogue : celui qui a le meilleur
+   `rank_score`, sauf décision `keep_separate`. Rien n'est supprimé ni fusionné dans les données.
+2. **Décisions humaines** dans `etl/config/catalogue_decisions.yaml`, chacune avec un motif
+   (`reason`) obligatoire :
+   - `same_place` (`keep`, `drop[]`) : plusieurs objets OSM pour un même lieu ;
+   - `exclude` : lieu non pertinent pour le catalogue ;
+   - `keep_separate` : lieux distincts malgré leur ressemblance.
+3. Les décisions humaines priment sur la règle automatique. Une décision qui cite un lieu absent
+   est signalée (`decisions.unmatched`) et n'est pas appliquée.
+4. Première décision : Jemaa el-Fna `same_place`, `keep = osm:way/1205420793` (la place),
+   `drop = [osm:node/3733264423, osm:relation/7487205]`. Le musée Jemaa el-Fna
+   (`way/476368906`) est un lieu distinct et reste candidat.
+
+### D5. Sélection et diversité
+**Paramètres** (`curation.yaml`, modifié en E5.4 et E5.6) :
+
+| Paramètre | Valeur | Nature |
+|---|---|---|
+| `catalogue.min_total` | 100 | seuil d'alerte (signalé s'il n'est pas atteint, jamais forcé) |
+| `catalogue.target_total` | 170 | **objectif indicatif**, non contraignant |
+| `catalogue.max_total` | 300 | limite stricte |
+| `diversity.max_share_per_category` | 0,30 (de l'objectif : 51 lieux) | limite stricte |
+| `diversity.group_caps.food` | 0,40, restaurants et cafés réunis | **limite maximale, jamais une cible** |
+| `min_quality` | 0,35 | seuil strict |
+| `ranking` | `quality: 0.75`, `osm_notoriety_proxy: 0.25` | pondérations |
+
+| Catégorie | Min | Objectif | Max |
+|---|---|---|---|
+| museum | 8 | 18 | 28 |
+| religious_site | 3 | 3 | 10 |
+| hammam_spa | 3 | 8 | 10 |
+| monument | 15 | 25 | 33 |
+| garden_park | 5 | 12 | 18 |
+| square_viewpoint | 5 | 8 | 10 |
+| souk_craft | 8 | 18 | 25 |
+| restaurant | 20 | 42 | 50 |
+| cafe | 10 | 23 | 30 |
+| **Total** | 77 | 157 | 214 |
+
+**Cohérence vérifiée par la validation de la configuration** : somme des minimums ≤ `min_total`
+(77 ≤ 100) ; somme des objectifs ≤ `target_total` (157 ≤ 170) ; objectifs alimentaires ≤ plafond
+alimentaire (65 ≤ 68) ; chaque minimum ≤ objectif ≤ maximum ; maximum de catégorie ≤ part
+maximale (restaurant : 50 ≤ 51) ; `min_total` ≤ `target_total` ≤ `max_total`.
+
+**Règle d'admission.** Un candidat est ajouté seulement si toutes ces conditions sont vraies :
+
+1. sa catégorie est sous son maximum et sous la part maximale (`floor(0,30 × target_total)`) ;
+2. le total est inférieur à `target_total` (et donc à `max_total`) ;
+3. s'il s'agit d'un restaurant ou d'un café, ce groupe compte moins de
+   `floor(0,40 × target_total)` lieux (68) ;
+4. aucun autre membre de son groupe ambigu n'est déjà sélectionné.
+
+**Trois phases**, chacune ajoutant à chaque fois le meilleur candidat admissible toutes catégories
+confondues (tri par `rank_score` décroissant, puis par `place_id`) : (1) jusqu'au minimum de
+chaque catégorie, (2) jusqu'à son objectif, (3) jusqu'à son maximum. La sélection s'arrête quand
+aucun candidat n'est plus admissible ou que l'objectif est atteint.
+
+**Garanties.** Les conditions 1, 2 et 4 sont vérifiées à chaque ajout. Si le total atteint 170, la
+condition 3 garantit au plus 40 % de restauration. Un minimum n'est manqué que si la catégorie
+manque de candidats éligibles, pertinents et non bloqués : il est alors signalé dans
+`impossible_quotas`.
+
+**Total inférieur à l'objectif.** Le catalogue peut compter moins de 170 lieux. Aucun lieu non
+éligible ou non pertinent n'est jamais ajouté pour combler un manque. Le rapport indique
+`target_reached = false` et, sous 100 lieux, l'alerte `below_min_total`.
+
+**Contrôle final du plafond alimentaire.** Si le total final est inférieur à l'objectif, la
+restauration peut dépasser 40 % du total réel. On retire alors le lieu de restauration le moins
+bien classé, puis on recommence jusqu'à respecter `restauration ≤ 0,40 × total`. Il n'y a pas de
+nouveau complément : l'arrêt de la sélection prouve qu'aucun lieu touristique n'est admissible, et
+ajouter de la restauration recréerait le dépassement. Chaque retrait réduit la part alimentaire, ce
+qui garantit l'arrêt. Une catégorie alimentaire qui passe sous son minimum est signalée dans
+`impossible_quotas`.
+
+### D6. Provenance des valeurs
+Chaque valeur enrichie est un objet :
+
+```json
+{ "value": 50, "status": "present", "origin": "estimated",
+  "basis": "défaut de la catégorie museum", "source": "etl/config/categories.yaml",
+  "observed_at": null }
+```
+
+`status` vaut `present` ou `missing`. `origin` vaut `osm`, `estimated`, `assumed` ou `manual`
+quand la valeur est présente, et `null` quand elle manque.
+
+| Origine | Utilisation | Règle d'affichage (API, Flutter) |
+|---|---|---|
+| `osm` | valeur lue dans un tag OSM (`source` = `osm:<type>/<id>`, `observed_at` = date des données OSM) | valeur affichée, source OSM mentionnée |
+| `estimated` | coût et durée par défaut de la catégorie, **seulement si OSM ne fournit rien** | « ≈ 50 MAD (estimation) » ; **jamais présenté comme un prix officiel** |
+| `assumed` | horaires de repli de la catégorie, dans le champ séparé `assumed_opening_hours` | « Horaires inconnus — hypothèse : 9 h–18 h » ; **jamais présenté comme un horaire confirmé** |
+| `manual` | ajout humain avec `source_url`, `verified_by`, `verified_at` | « vérifié manuellement le … » |
+
+Règles :
+
+- Coût : `fee=no` → 0 MAD (`osm`) ; `charge=Dh 100` → 100 MAD (`osm`) ; `fee=yes` sans montant ou
+  aucun tag → défaut de la catégorie (`estimated`, `basis` explicite).
+- Durée de visite : toujours `estimated`, aucun tag OSM ne la fournit.
+- Horaires : `opening_hours` reprend l'enregistrement E4 tel quel. Un horaire `unknown` n'est
+  **jamais** remplacé : les horaires de repli vont dans `assumed_opening_hours`, interprétés par
+  le même module (`app/domain/opening_hours`) et au même format hebdomadaire E4. Un lieu
+  `osm_parsed` n'a pas d'horaires supposés.
+- Description, adresse, site web, téléphone, wikidata, wikipedia, cuisine : valeur OSM ou
+  `missing`. Aucune estimation n'est possible pour ces champs.
+- Une valeur `estimated` ou `assumed` ne compte jamais dans la complétude (D1).
+
+Le schéma de base (E6, migration n° 2) suivra ce modèle : `cost_origin`, `duration_origin`,
+`assumed_opening_hours`, `provenance` JSONB, `popularity_source = osm_notoriety_proxy`.
+`Category.default_opening_hours` passe au format hebdomadaire E4.
+
+## Sorties
+E5 ne lit que les sorties E3/E4 et la configuration ; elle écrit dans
+`data/processed/<run>/enriched/` (ignoré par Git). Les fichiers ne contiennent aucune date
+d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octets.
+
+**`places_enriched.json`** : tous les lieux d'E3.
+
+```text
+{ format_version, run_id,
+  inputs: {clean_sha256, hours_sha256, duplicates_sha256, categories_sha256, curation_sha256, decisions_sha256},
+  scoring: {version, reliability, completeness, quality_formula, min_quality,
+            osm_notoriety_proxy_signals, ranking_weights, tourism_relevance_rules},
+  count,
+  places: [ {
+    place_id, category,
+    name: {display, original, fr, ar, en, scripts[]},
+    coordinates: {lat, lon, precision: "exact" | "approx_center"},
+    values: {cost_mad, visit_duration_min, opening_hours, assumed_opening_hours,
+             address, website, phone, wikidata, wikipedia, description, cuisine},   ← objets de provenance
+    scores: {reliability: {score, components: {name, position}},
+             completeness: {score, components: {hours, description, reference, contact, address, practical}},
+             quality, osm_notoriety_proxy: {score, signals}, rank_score},
+    eligibility: {eligible, reasons[]},
+    tourism_relevance: {value: "primary" | "secondary" | "service" | "not_relevant", signals[]},
+    ambiguity: {group_ids[], resolution},
+    decisions[], warnings[], provenance } ] }
+```
+
+**`catalogue.json`** : les lieux sélectionnés, seule entrée d'E6.
+
+```text
+{ format_version, run_id, inputs: {enriched_sha256, curation_sha256, decisions_sha256}, count,
+  places: [ { …enregistrement enrichi…, selection: {rank, rank_in_category, phase: "minimum" | "target" | "fill"} } ] }
+```
+
+**`selection_report.json`**
+
+```text
+{ format_version, run_id,
+  parameters: {bounds, target_total, quotas, max_share_per_category, group_caps, min_quality, ranking_weights},
+  totals: {input, eligible, ineligible, excluded_by_decision, not_relevant, candidates,
+           ambiguous_blocked, removed_by_food_cap, selected, target_reached},
+  by_category: [ {category, available, eligible, candidates, selected, min, target, max,
+                  status: "ok" | "below_min" | "below_target" | "capped"} ],
+  groups: {food: {selected, share, cap}},
+  tourism_relevance: {primary, secondary, service, not_relevant},
+  impossible_quotas: [ {category, min, selected, candidates_available, reason} ],
+  unmet_targets: [ {category, target, selected, reason} ],
+  alerts: ["below_min_total", …],
+  exclusions: {ineligible: [ {place_id, reasons} ], by_decision: [ … ], not_relevant: [ … ],
+               ambiguous_blocked: [ {place_id, group, kept} ], removed_by_food_cap: [ … ]},
+  review_list: [ {place_id, category, name, reason: "secondary_relevance"} ],
+  decisions: {applied: [ … ], unmatched: [ … ]},
+  distributions: {quality, rank_score, osm_notoriety_proxy, hours_status, cost_origin, duration_origin},
+  warnings: [ … ] }
+```
+
+`by_category` liste toujours les 9 catégories, même avec 0 lieu sélectionné.
+
+## Résultats de simulation
+Simulation en mémoire, sans écriture, sur la collecte `20261206T121825Z`, avec exactement les
+règles ci-dessus. Les chiffres définitifs seront ceux produits par E5.7 et reportés dans
+`docs/data-pipeline.md`.
+
+| Étape | Lieux |
+|---|---|
+| Lieux d'entrée | 823 |
+| Éligibles (qualité ≥ 0,35) | **820** |
+| Après décisions humaines (Jemaa el-Fna : 2 écartés) | **818** |
+| Non pertinents (`access=private/no`) | 0 |
+| Candidats | 818 |
+| **Sélectionnés** | **170** |
+
+Les 3 lieux non éligibles ont un nom générique et peu d'informations : `osm:node/6418186885`
+« Snack La Place » (qualité 0,30), `osm:node/10005343135` « Cafe de la Place » (0,25),
+`osm:node/4377968598` « Bazaar Cafe » (0,25). « Cafe Jardin » (`osm:node/12343736655`), lui aussi
+générique, est éligible grâce à sa complétude (0,45 ; qualité 0,475). Les deux lieux sans nom en
+alphabet latin (`osm:node/6475678439`, `osm:way/1223984851`) sont éligibles.
+
+| Catégorie | Total | Éligibles | Candidats | Sélectionnés | Statut |
+|---|---|---|---|---|---|
+| museum | 28 | 28 | 28 | 24 | ok |
+| religious_site | 1 | 1 | 1 | 1 | **below_min** (min 3, 1 candidat) |
+| hammam_spa | 10 | 10 | 10 | 8 | ok |
+| monument | 33 | 33 | 32 | 25 | ok |
+| garden_park | 23 | 23 | 23 | 12 | ok |
+| square_viewpoint | 10 | 10 | 10 | 8 | ok |
+| souk_craft | 45 | 45 | 44 | 24 | ok |
+| restaurant | 435 | 434 | 434 | 45 | ok |
+| cafe | 238 | 236 | 236 | 23 | ok |
+| **Total** | **823** | **820** | **818** | **170** | |
+
+- Ajouts par phase : 75 (minimums), 80 (objectifs), 15 (complément) ; aucun retrait final.
+- Restauration : 68 / 170 = 40,0 %, égal au plafond (la restauration est mieux documentée et
+  remonte dans le classement). Plus grande catégorie : 45 (limite 51).
+- Pertinence des lieux sélectionnés : 62 `primary`, 40 `secondary` (liste de revue), 68 `service`.
+- Horaires des lieux sélectionnés : 86 `osm_parsed`, 84 `unknown`.
+- 5 lieux écartés parce qu'un autre membre de leur groupe ambigu est sélectionné.
+- Jemaa el-Fna apparaît une seule fois (place `way/1205420793`), avec le musée Jemaa el-Fna.
+- Contrôles vérifiés : minimums réalisables atteints, maximums et part de 30 % respectés,
+  plafond alimentaire respecté, au plus un membre par groupe ambigu, tous les lieux sélectionnés
+  éligibles et pertinents.
+
+**Scénario de rareté** (vérifie que l'objectif n'est pas forcé) : seuls les lieux `primary` et
+`service` sont candidats.
+
+| Étape | Total | Touristiques | Restauration (restaurants + cafés) | Part alimentaire |
+|---|---|---|---|---|
+| Fin des trois phases, avant contrôle final | 139 | 71 | 68 (45 + 23) | 68 / 139 = 48,9 % |
+| Retraits du contrôle final | −21 | 0 | −21 (8 restaurants, 13 cafés) | |
+| Catalogue final | 118 | 71 | 47 (37 + 10) | 47 / 118 = 39,8 % |
+
+La sélection s'arrête à 139 lieux, faute de lieux touristiques admissibles. La restauration a
+atteint son plafond de 68, calculé sur l'objectif de 170. Le contrôle final retire les lieux de
+restauration les moins bien classés tant que la part dépasse 40 % du total réel. Il s'arrête à
+47 / 118 (47 ≤ 0,40 × 118 = 47,2), alors qu'un retrait de moins donnerait 48 / 119 = 40,3 %.
+Les minimums alimentaires restent atteints (restaurant 37 ≥ 20, cafe 10 ≥ 10). `impossible_quotas`
+signale religious_site (1/3), hammam_spa (0/3), garden_park (4/5) et souk_craft (1/8), et
+`target_reached` vaut `false`.
+
+## Limites connues
+- `osm_notoriety_proxy` mesure la documentation d'un lieu dans OSM et Wikidata, pas sa
+  fréquentation. Les lieux récents ou peu cartographiés sont sous-estimés.
+- Presque tous les coûts et toutes les durées sont `estimated` : OSM ne contient que 18 tags `fee`
+  (`yes`/`no`) et un seul `charge` chiffré.
+- 84 lieux sélectionnés sur 170 ont des horaires `unknown`. Seules les hypothèses de catégorie
+  (`assumed`) sont disponibles pour eux.
+- `religious_site` ne compte qu'un lieu, sous son minimum, tant que E2.1 n'est pas réalisée.
+- La pertinence `secondary` repose sur la catégorie seule : un lieu mal classé dans OSM (jardin
+  d'hôtel, boutique ordinaire) n'est détecté que par la revue humaine.
+- Le plafond alimentaire est atteint : la part de restauration dépend de ce plafond, pas d'un
+  choix éditorial.
+- La complétude pénalise les lieux exacts mais peu renseignés ; c'est voulu pour le classement,
+  sans effet sur l'éligibilité des lieux au nom exploitable.
+
+## Alternatives écartées
+- **Seuil fondé sur la complétude seule** : élimine le cœur touristique (0 place sur 10).
+- **Pénaliser les noms non latins** : écarte des lieux valides ; l'écriture n'est pas un critère
+  de fiabilité.
+- **Poids de notoriété de 0,4** (configuration initiale) : la notoriété pouvait compenser un écart
+  de qualité de 0,67.
+- **Fusion entre catégories dans E3** : modifie une étape validée et risque de fausses fusions
+  (musée Jemaa el-Fna).
+- **Élargir les règles de collecte** (tout `place_of_worship`) : des centaines de mosquées de
+  quartier non visitables.
+- **Objectif de 220 lieux sans plafond alimentaire** : 48 % de restauration (106/220).
+- **Objectif contraignant** : obligerait à retenir des lieux non éligibles ou non pertinents.
+- **`access=customers` comme exclusion** : aurait écarté le palais Bahia.
+
+## Conséquences
+- Nouveau paquet `backend/etl/enrich/` et commande `python -m etl enrich --run <id>`.
+- `curation.yaml` est modifié (objectif 170, quotas, `group_caps.food`, poids et nom de
+  `osm_notoriety_proxy`), et sa validation est renforcée.
+- Nouveau fichier `etl/config/catalogue_decisions.yaml`.
+- E6 : migration n° 2 (origines, horaires supposés, provenance, `source_ref`, pertinence, scores)
+  et chargement à partir de `catalogue.json` uniquement.
+- B1 : l'API expose les origines et ne présente jamais une estimation ou une hypothèse comme
+  confirmée ; elle affiche l'attribution « © contributeurs OpenStreetMap, ODbL ».
+- E2.1 (collecte ciblée) reste une étape séparée, soumise à accord.
+
+## Critères d'acceptation
+1. Les données E2, E3 et E4 sont inchangées (SHA-256 identiques avant et après).
+2. `places_enriched.json` contient exactement les `place_id` d'E3 (823 sur la collecte actuelle).
+3. Chaque valeur présente a une origine `osm`, `estimated`, `assumed` ou `manual` ; chaque valeur
+   `missing` a une origine `null`.
+4. Rien n'est inventé : aucune description, adresse, contact ou référence sans tag OSM ou ajout
+   manuel sourcé ; aucun horaire `unknown` remplacé.
+5. Les scores et leurs composantes sont dans [0, 1] ; qualité = 0,5 × fiabilité + 0,5 × complétude ;
+   `rank_score` = 0,75 × qualité + 0,25 × `osm_notoriety_proxy`.
+6. Aucun lieu n'est pénalisé pour un nom non latin.
+7. `eligible` et `tourism_relevance` sont deux champs distincts, calculés selon D1.
+8. Sélection : total ≤ 300 et ≤ objectif ; maximums et part de 30 % respectés ; restauration
+   ≤ 40 % du total final ; uniquement des candidats ; au plus un membre par groupe ambigu.
+9. L'objectif n'est jamais forcé : un total inférieur donne `target_reached = false` ; chaque
+   minimum impossible figure dans `impossible_quotas` (religious_site sur la collecte actuelle) ;
+   sous 100 lieux, l'alerte `below_min_total` est levée.
+10. Le rapport distingue `eligible`, `excluded_by_decision`, `not_relevant` et `candidates` ; la
+    somme par catégorie égale chaque total ; les 9 catégories sont présentes.
+11. Chaque décision est appliquée ou listée dans `decisions.unmatched` ; Jemaa el-Fna est
+    sélectionnée une seule fois.
+12. Deux exécutions donnent des fichiers identiques (SHA-256).
+13. `pytest` (tests existants et nouveaux), `ruff check` et `ruff format --check` passent.
+14. `docs/data-pipeline.md` contient une section E5 avec les résultats réels, conformes à cet ADR.
+
+## Découpage
+Branche `feature/s3-e5-enrichissement-selection`, un commit local par sous-étape. Chemins relatifs
+à `backend/`, sauf `docs/`. Validation commune : `pytest -q`, `ruff check .`,
+`ruff format --check .` (dans le conteneur `api`).
+
+| # | Objectif | Fichiers créés | Fichiers modifiés |
+|---|---|---|---|
+| E5.0 | Cet ADR | `docs/adr/006-enrichissement-selection.md` | — |
+| E5.1 | Lire et rapprocher les sorties E3/E4 (même collecte, mêmes identifiants, erreurs claires) | `etl/enrich/__init__.py`, `etl/enrich/inputs.py`, `etl/enrich/schema.py`, `tests/unit/enrich_helpers.py`, `tests/unit/test_enrich_inputs.py` | — |
+| E5.2 | Coût et durée avec provenance (D6) | `etl/enrich/values.py`, `tests/unit/test_enrich_values.py` | — |
+| E5.3 | Horaires supposés au format E4, séparés des horaires réels | `etl/enrich/hours.py`, `tests/unit/test_enrich_hours.py` | — |
+| E5.4 | Fiabilité, complétude, qualité, `osm_notoriety_proxy`, `tourism_relevance` | `etl/enrich/scoring.py`, `etl/enrich/relevance.py`, `tests/unit/test_enrich_scoring.py`, `tests/unit/test_enrich_relevance.py` | `etl/config/curation.yaml` (pondérations), `etl/settings.py`, `etl/cli.py` (résumé `config`), `tests/unit/test_etl_settings.py`, `tests/unit/test_etl_cli.py` |
+| E5.5 | Décisions humaines et groupes ambigus | `etl/config/catalogue_decisions.yaml`, `etl/enrich/decisions.py`, `tests/unit/test_enrich_decisions.py` | `etl/settings.py`, `tests/unit/test_etl_settings.py` |
+| E5.6 | Sélection (règle d'admission, phases, contrôle final, objectif non contraignant) | `etl/enrich/selection.py`, `tests/unit/test_enrich_selection.py` | `etl/config/curation.yaml` (objectif, quotas, `group_caps`), `etl/settings.py`, `tests/unit/test_etl_settings.py` |
+| E5.7 | Commande `enrich`, écriture des trois fichiers, documentation | `etl/enrich/service.py`, `etl/enrich/command.py`, `tests/unit/test_enrich_service.py`, `tests/unit/test_etl_cli_enrich.py` | `etl/cli.py`, `docs/data-pipeline.md` |
+
+Aucune sous-étape ne touche `app/`, `alembic/`, `mobile/`, les données E2 à E4 ni PostgreSQL.
