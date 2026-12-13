@@ -31,3 +31,7 @@ linter:
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options
+
+# Largeur de ligne utilisée par `dart format`, alignée sur le backend (ruff : 100).
+formatter:
+  page_width: 100
