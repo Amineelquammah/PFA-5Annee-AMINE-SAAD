@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Build de DEBUG uniquement (src/debug) : ce fichier n'existe pas dans les builds
+  release et profile, où le HTTP non chiffré reste interdit (comportement par
+  défaut d'Android depuis l'API 28).
+
+  Seule exception : 10.0.2.2, l'adresse de la machine hôte vue depuis
+  l'émulateur Android, où tourne l'API FastAPI de développement (Docker).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>
