@@ -1,0 +1,112 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/utils/formatters.dart';
+import '../models/place.dart';
+import '../models/sourced_value.dart';
+import '../models/user_preferences.dart';
+import '../repositories/place_repository.dart';
+
+/// Calcul des recommandations à partir des préférences du visiteur.
+///
+/// Deux implémentations sont prévues :
+/// - [LocalRecommendationService] (actuelle) : **simulation locale**, règles
+///   simples sur le catalogue de démonstration ;
+/// - un futur service fondé sur `ApiClient`, à écrire quand le backend
+///   exposera un endpoint de recommandations (il n'en existe aucun aujourd'hui).
+abstract interface class RecommendationService {
+  /// Vrai si les résultats sont simulés localement (affiché à l'utilisateur).
+  bool get isSimulated;
+
+  Future<List<Recommendation>> recommend(UserPreferences preferences);
+}
+
+/// Simulation locale : filtre, note puis sélectionne les lieux dans la limite
+/// du budget et du temps disponibles. Ce n'est pas l'algorithme du projet.
+class LocalRecommendationService implements RecommendationService {
+  const LocalRecommendationService(this._places);
+
+  final PlaceRepository _places;
+
+  /// Part du temps disponible consacrée aux visites, selon le rythme
+  /// (le reste couvre les trajets et les pauses).
+  static double visitTimeShare(VisitPace pace) => switch (pace) {
+    VisitPace.relaxed => 0.6,
+    VisitPace.balanced => 0.75,
+    VisitPace.intense => 0.9,
+  };
+
+  /// Durée retenue quand un lieu n'a pas de durée estimée.
+  static const fallbackDurationMinutes = 60;
+
+  @override
+  bool get isSimulated => true;
+
+  @override
+  Future<List<Recommendation>> recommend(UserPreferences preferences) async {
+    final places = await _places.fetchPlaces();
+    final wanted = preferences.categories;
+
+    final candidates = [
+      for (final place in places)
+        if (wanted.isEmpty || wanted.contains(place.category))
+          if (!preferences.knownHoursOnly ||
+              (place.openingHours != null && !place.openingHours!.isAssumed))
+            _score(place, preferences),
+    ]..sort((a, b) => b.score.compareTo(a.score));
+
+    final timeLimit = (preferences.availableMinutes * visitTimeShare(preferences.pace)).round();
+    var budgetLeft = preferences.budgetMad;
+    var timeLeft = timeLimit;
+    final selected = <Recommendation>[];
+    for (final candidate in candidates) {
+      final cost = candidate.place.cost?.value ?? 0;
+      final duration = candidate.place.visitDuration?.value ?? fallbackDurationMinutes;
+      if (cost > budgetLeft || duration > timeLeft) continue;
+      budgetLeft -= cost;
+      timeLeft -= duration;
+      selected.add(candidate);
+    }
+    return selected;
+  }
+
+  Recommendation _score(Place place, UserPreferences preferences) {
+    var score = 0.4;
+    final reasons = <String>[];
+
+    if (preferences.categories.contains(place.category)) {
+      score += 0.3;
+      reasons.add('Catégorie préférée : ${place.category.pluralLabel.toLowerCase()}');
+    }
+    if (place.isPopular) {
+      if (preferences.preferPopular) score += 0.2;
+      reasons.add('Lieu incontournable de Marrakech');
+    }
+
+    final cost = place.cost;
+    if (cost == null) {
+      reasons.add('Coût inconnu : à vérifier sur place');
+    } else if (cost.value == 0) {
+      score += 0.05;
+      reasons.add('Accès gratuit${_estimateSuffix(cost)}');
+    } else {
+      reasons.add('${Formatters.cost(cost.value)} environ, dans votre budget');
+    }
+
+    final duration = place.visitDuration;
+    if (duration == null) {
+      reasons.add('Durée inconnue : ${Formatters.duration(fallbackDurationMinutes)} prévues');
+    } else {
+      reasons.add('≈ ${Formatters.duration(duration.value)} de visite');
+      if (preferences.pace == VisitPace.intense && duration.value <= 45) score += 0.05;
+      if (preferences.pace == VisitPace.relaxed && duration.value >= 60) score += 0.05;
+    }
+
+    return Recommendation(place: place, score: score.clamp(0, 1).toDouble(), reasons: reasons);
+  }
+
+  static String _estimateSuffix(SourcedValue<int> value) => value.isFactual ? '' : ' (estimé)';
+}
+
+final recommendationServiceProvider = Provider<RecommendationService>(
+  (ref) => LocalRecommendationService(ref.watch(placeRepositoryProvider)),
+);
