@@ -52,6 +52,120 @@ abstract final class AppStrings {
   static const itineraryPlaceholder = 'Sélection des lieux et optimisation de l’ordre des visites.';
   static const mapPlaceholder = 'Affichage des lieux et du parcours sur la carte.';
 
+  // Accueil (MVP).
+  static const homeLocation = 'Marrakech, Maroc';
+  static const homeGreeting = 'Où allons-nous aujourd’hui ?';
+  static const searchHint = 'Rechercher un lieu, un souk, un musée…';
+  static const homeBannerTitle = 'La ville ocre vous attend';
+  static const homeBannerSubtitle = 'Palais, jardins et souks à découvrir sur la carte.';
+  static const homeBannerAction = 'Explorer la carte';
+  static const homeCategories = 'Catégories';
+  static const homeDiscover = 'Découvrez Marrakech';
+  static const homeDiscoverSubtitle = 'Plusieurs façons de vivre la ville';
+  static const homePopular = 'Lieux populaires';
+  static const homePopularSubtitle = 'Les incontournables · catalogue de démonstration';
+  static const seeAll = 'Tout voir';
+  static const homeServiceStatus = 'État du service';
+  static const homeServiceStatusSubtitle =
+      'Vérification réelle de l’API. Les lieux affichés viennent encore du catalogue local.';
+  static const demoDataShort = 'Données de démonstration';
+
+  // Données.
+  static const demoDataNotice =
+      'Catalogue de démonstration : coûts, durées et horaires indicatifs, à vérifier sur place.';
+  static const placesError = 'Impossible de charger les lieux';
+  static const placesErrorMessage = 'Le catalogue n’a pas pu être lu. Réessayez dans un instant.';
+  static const retry = 'Réessayer';
+  static const loading = 'Chargement…';
+
+  // Explorer.
+  static const allCategories = 'Tous';
+  static const showList = 'Liste';
+  static const showMap = 'Carte';
+  static const noResults = 'Aucun lieu trouvé';
+  static const noResultsMessage = 'Aucun lieu ne correspond à ces critères.';
+  static const resetFilters = 'Réinitialiser les filtres';
+  static const openPlace = 'Voir la fiche';
+  static String resultsCount(int count) => count <= 1 ? '$count lieu' : '$count lieux';
+
+  // Détail d'un lieu.
+  static const placeNotFound = 'Lieu introuvable';
+  static const placeNotFoundMessage = 'Ce lieu n’existe pas dans le catalogue.';
+  static const backToExplore = 'Retour à l’exploration';
+  static const aboutPlace = 'À propos';
+  static const noDescription = 'Description non disponible pour ce lieu.';
+  static const practicalInfo = 'Informations pratiques';
+  static const address = 'Adresse';
+  static const noAddress = 'Adresse non renseignée';
+  static const estimatedCost = 'Coût estimé';
+  static const estimatedDuration = 'Durée de visite estimée';
+  static const openingHours = 'Horaires';
+  static const noOpeningHours = 'Horaires non renseignés : renseignez-vous sur place.';
+  static const osmHoursNote = 'Horaires OpenStreetMap, susceptibles d’avoir changé.';
+  static const assumedHoursNote = 'Horaires inconnus — simple hypothèse, non confirmée.';
+  static const missingInfo = 'Information manquante';
+  static const showOnMap = 'Voir sur la carte';
+  static const addToItinerary = 'Ajouter à mon itinéraire';
+  static const removeFromItinerary = 'Retirer de mon itinéraire';
+  static const addedToItinerary = 'Ajouté à votre itinéraire';
+  static const removedFromItinerary = 'Retiré de votre itinéraire';
+  static const viewItinerary = 'Voir';
+
+  // Préférences et recommandations.
+  static const favoriteCategories = 'Catégories préférées';
+  static const favoriteCategoriesHint = 'Aucune sélection : toutes les catégories.';
+  static const budget = 'Budget';
+  static const availableTime = 'Temps disponible';
+  static const visitPreferences = 'Préférences de visite';
+  static const pace = 'Rythme';
+  static const preferPopular = 'Privilégier les incontournables';
+  static const knownHoursOnly = 'Seulement les horaires connus';
+  static const knownHoursOnlyHint =
+      'Écarte les lieux sans horaires vérifiés. Le catalogue de démonstration n’en contient aucun.';
+  static const generateRecommendations = 'Générer mes recommandations';
+  static const savePreferences = 'Enregistrer et voir les recommandations';
+  static const resetPreferences = 'Réinitialiser';
+  static const simulatedNotice =
+      'Recommandations simulées localement : le service de recommandation du backend '
+      'n’est pas encore disponible.';
+  static const recommendationsReady = 'Vos recommandations';
+  static const recommendationsIntro =
+      'Indiquez vos envies : nous proposons des lieux adaptés à votre budget et à votre temps.';
+  static const noRecommendations = 'Aucune recommandation';
+  static const noRecommendationsMessage =
+      'Aucun lieu ne tient dans ce budget et ce temps. Augmentez-les ou élargissez les catégories.';
+  static const recommendationsError = 'La génération a échoué';
+  static const addAllToItinerary = 'Tout ajouter à l’itinéraire';
+  static const addedAllToItinerary = 'Recommandations ajoutées à votre itinéraire';
+
+  // Itinéraire.
+  static const itineraryEmpty = 'Votre itinéraire est vide';
+  static const itineraryEmptyMessage =
+      'Ajoutez des lieux depuis leur fiche ou depuis vos recommandations.';
+  static const exploreAction = 'Explorer les lieux';
+  static const recommendationsAction = 'Obtenir des recommandations';
+  static const visitOrder = 'Ordre de visite';
+  static const visitOrderHint = 'Maintenez et faites glisser pour réordonner.';
+  static const recalculateOrder = 'Recalculer l’ordre';
+  static const clearItinerary = 'Vider l’itinéraire';
+  static const clearItineraryConfirm = 'Retirer tous les lieux de votre itinéraire ?';
+  static const cancel = 'Annuler';
+  static const clear = 'Vider';
+  static const totalCost = 'Coût total estimé';
+  static const totalDuration = 'Durée totale estimée';
+  static const orderUpdated = 'Ordre recalculé';
+  static const orderUnchanged = 'L’ordre actuel est déjà le meilleur selon cette estimation.';
+  static const straightLineNotice =
+      'Tracé à vol d’oiseau et temps de marche approximatif : ce n’est pas un itinéraire '
+      'routier. Le calcul réel (OSRM) sera fourni par le backend.';
+  static String stopsCount(int count) => count <= 1 ? '$count étape' : '$count étapes';
+  static String missingValues(int count) => count == 1
+      ? '1 valeur non renseignée exclue du total'
+      : '$count valeurs non renseignées exclues du total';
+
+  // Carte.
+  static const mapItineraryLegend = 'Parcours de mon itinéraire (à vol d’oiseau)';
+
   // Navigation inconnue.
   static const notFoundTitle = 'Page introuvable';
   static const notFoundMessage = 'Cette page n’existe pas.';
