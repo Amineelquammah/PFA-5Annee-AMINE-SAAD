@@ -21,6 +21,12 @@ void main() {
 
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.text(AppStrings.homeWelcome), findsOneWidget);
+    // La carte d'état de l'API reste sur l'accueil, en bas de la page.
+    await tester.scrollUntilVisible(
+      find.byType(ApiStatusCard),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.byType(ApiStatusCard), findsOneWidget);
     expect(find.byType(NavigationBar), findsOneWidget);
 

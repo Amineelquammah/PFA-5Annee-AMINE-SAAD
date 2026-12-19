@@ -28,7 +28,11 @@ void main() {
         await pumpApp(tester, location: location);
 
         expect(find.byType(screen), findsOneWidget);
-        expect(find.widgetWithText(AppBar, title), findsOneWidget);
+        // L'accueil affiche son titre dans un en-tête, les autres onglets dans l'AppBar.
+        expect(
+          location == AppRoutes.home ? find.text(title) : find.widgetWithText(AppBar, title),
+          findsOneWidget,
+        );
         expect(find.byType(NavigationBar), findsOneWidget);
       });
     }
@@ -45,7 +49,7 @@ void main() {
   testWidgets('les préférences s’ouvrent en plein écran et se referment', (tester) async {
     await pumpApp(tester);
 
-    await tester.tap(find.text(AppStrings.homeSetPreferences));
+    await tester.tap(find.byTooltip(AppStrings.homeSetPreferences));
     await tester.pumpAndSettle();
     expect(find.byType(PreferencesScreen), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
