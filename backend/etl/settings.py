@@ -9,7 +9,6 @@ Les champs inconnus sont refusés (extra="forbid") : une faute de frappe dans un
 
 from __future__ import annotations
 
-import math
 import os
 from collections import Counter
 from collections.abc import Mapping
@@ -300,14 +299,26 @@ class CatalogueSize(FrozenModel):
         return self
 
 
+# Les scores E5 sont des Decimal arrondis à 6 décimales (docs/adr/006, D1 et D2).
+SCORE_DECIMAL_PLACES = 6
+MIN_QUALITY_WEIGHT = Decimal("0.70")
+
+
 class RankingWeights(FrozenModel):
-    quality: float = Field(ge=0, le=1)
-    popularity: float = Field(ge=0, le=1)
+    """Poids du score de classement (docs/adr/006, D2).
+
+    osm_notoriety_proxy est un indice indirect de notoriété issu d'OpenStreetMap, pas une
+    popularité réelle. La qualité doit dominer : son poids vaut au moins 0,70.
+    Les poids sont des Decimal : la somme est vérifiée exactement, sans tolérance.
+    """
+
+    quality: Decimal = Field(ge=MIN_QUALITY_WEIGHT, le=1, decimal_places=SCORE_DECIMAL_PLACES)
+    osm_notoriety_proxy: Decimal = Field(ge=0, le=1, decimal_places=SCORE_DECIMAL_PLACES)
 
     @model_validator(mode="after")
     def _check_sum(self) -> RankingWeights:
-        if not math.isclose(self.quality + self.popularity, 1.0, abs_tol=1e-9):
-            raise ValueError("la somme des poids (quality + popularity) doit valoir 1")
+        if self.quality + self.osm_notoriety_proxy != 1:
+            raise ValueError("la somme des poids (quality + osm_notoriety_proxy) doit valoir 1")
         return self
 
 
@@ -335,7 +346,7 @@ class DiversitySettings(FrozenModel):
 class CurationConfig(FrozenModel):
     version: Literal[1]
     catalogue: CatalogueSize
-    min_quality: float = Field(ge=0, le=1)
+    min_quality: Decimal = Field(ge=0, le=1, decimal_places=SCORE_DECIMAL_PLACES)
     ranking: RankingWeights
     diversity: DiversitySettings
 

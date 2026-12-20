@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -173,6 +174,29 @@ def test_source_dictionary_changes_do_not_leak_into_configuration() -> None:
     data["diversity"]["per_category"]["casino"] = {"min": 1, "target": 1, "max": 1}
 
     assert "casino" not in curation.diversity.per_category
+
+
+def test_scoring_parameters_are_exact_decimals(config: EtlConfig) -> None:
+    # Le YAML donne des flottants ; la configuration les convertit en Decimal sans artefact binaire.
+    curation = config.curation
+    assert curation.min_quality == Decimal("0.35")
+    assert curation.ranking.quality == Decimal("0.75")
+    assert curation.ranking.osm_notoriety_proxy == Decimal("0.25")
+    assert all(
+        isinstance(value, Decimal) for value in (curation.min_quality, curation.ranking.quality)
+    )
+    assert curation.ranking.quality + curation.ranking.osm_notoriety_proxy == 1
+
+
+@pytest.mark.parametrize(("quality", "notoriety"), [(0.7, 0.3), (1, 0), (0.8, 0.2), (0.9, 0.1)])
+def test_valid_ranking_weights_are_accepted_exactly(
+    make_config_dir: Callable[[Mutator | None], Path], quality: float, notoriety: float
+) -> None:
+    # 0.7 + 0.3 ou 0.9 + 0.1 ne valent pas exactement 1 en flottants ; en Decimal, si.
+    weights = {"quality": quality, "osm_notoriety_proxy": notoriety}
+    ranking = load_etl_config(make_config_dir(_set("curation.ranking", weights))).curation.ranking
+
+    assert ranking.quality + ranking.osm_notoriety_proxy == 1
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +371,24 @@ INVALID_CASES = [
     ("bornes-catalogue", _set("curation.catalogue.min_total", 500), "curation.yaml", "catalogue"),
     ("qualité>1", _set("curation.min_quality", 1.2), "curation.yaml", "min_quality"),
     ("poids-somme≠1", _set("curation.ranking.quality", 0.9), "curation.yaml", "somme des poids"),
+    (
+        "poids-qualité<0,70",
+        _set("curation.ranking", {"quality": 0.6, "osm_notoriety_proxy": 0.4}),
+        "curation.yaml",
+        "ranking.quality",
+    ),
+    (
+        "ancienne-clé-popularity",
+        _set("curation.ranking", {"quality": 0.75, "popularity": 0.25}),
+        "curation.yaml",
+        "popularity",
+    ),
+    (
+        "poids-plus-de-6-décimales",
+        _set("curation.ranking", {"quality": 0.7500001, "osm_notoriety_proxy": 0.2499999}),
+        "curation.yaml",
+        "ranking.quality",
+    ),
     (
         "min>max-catégorie",
         _set("curation.diversity.per_category.cafe", {"min": 50, "target": 30, "max": 45}),

@@ -154,8 +154,10 @@ def format_summary(config: EtlConfig) -> str:
         f"(objectif {curation.catalogue.target_total}), "
         f"qualité minimale {curation.min_quality:g} (seuil strict)",
         f"             classement = {curation.ranking.quality:g} x qualité + "
-        f"{curation.ranking.popularity:g} x popularité ; "
+        f"{curation.ranking.osm_notoriety_proxy:g} x osm_notoriety_proxy ; "
         f"part max par catégorie {curation.diversity.max_share_per_category:.0%}",
+        "             osm_notoriety_proxy : indice indirect de notoriété issu d'OpenStreetMap "
+        "(pas une popularité réelle).",
         "             objectifs par catégorie indicatifs : la qualité et la diversité priment.",
     ]
     return "\n".join(lines)

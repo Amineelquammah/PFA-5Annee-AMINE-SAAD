@@ -136,7 +136,8 @@ La qualité et la diversité priment sur le respect strict des objectifs :
   manque de lieux ; le manque est signalé dans le rapport.
 - `per_category.min` et `target` sont des **objectifs indicatifs**.
 - `per_category.max` et `max_share_per_category` sont des **plafonds** qui garantissent la diversité.
-- `ranking` donne les poids du score de classement : qualité et popularité, de somme 1.
+- `ranking` donne les poids du score de classement : `quality` (au moins 0,70) et `osm_notoriety_proxy`,
+  indice indirect de notoriété issu d'OpenStreetMap ; leur somme vaut 1.
 
 ## Collecte (E2) : `python -m etl extract`
 
