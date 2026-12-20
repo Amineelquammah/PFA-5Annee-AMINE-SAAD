@@ -10,6 +10,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from etl.enrich.command import add_enrich_arguments, run_enrich_command
 from etl.extract.command import add_extract_arguments, run_extract
 from etl.hours.command import add_hours_arguments, run_hours_command
 from etl.settings import CONFIG_DIR_ENV, ConfigError, EtlConfig, load_etl_config
@@ -76,6 +77,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_hours_arguments(hours_cmd)
     hours_cmd.set_defaults(handler=run_hours_command)
+
+    enrich_cmd = commands.add_parser(
+        "enrich",
+        parents=[common],
+        help="enrichir les lieux, sélectionner et publier le catalogue final",
+        description="Lit les lieux nettoyés (E3) et leurs horaires (E4), en lecture seule, "
+        "calcule valeurs, scores et sélection, puis publie ensemble places_enriched.json, "
+        "catalogue.json et selection_report.json dans data/processed/<identifiant>/enriched/.",
+    )
+    add_enrich_arguments(enrich_cmd)
+    enrich_cmd.set_defaults(handler=run_enrich_command)
     return parser
 
 
@@ -150,9 +162,14 @@ def format_summary(config: EtlConfig) -> str:
         "               comme contrainte souple avec avertissement. "
         "Un horaire inconnu n'est jamais traité comme « fermé ».",
         "",
-        f"Sélection  : {curation.catalogue.min_total} à {curation.catalogue.max_total} lieux "
-        f"(objectif {curation.catalogue.target_total}), "
-        f"qualité minimale {curation.min_quality:g} (seuil strict)",
+        f"Sélection  : jusqu'à {curation.catalogue.target_total} lieux "
+        "(target_total : plafond effectif, jamais forcé à la hausse)",
+        f"             alerte sous {curation.catalogue.min_total} lieux (min_total) ; "
+        f"max_total {curation.catalogue.max_total} = borne de validation de target_total",
+        f"             qualité minimale {curation.min_quality:g} (seuil strict) ; "
+        f"restauration ({', '.join(curation.diversity.group_caps.food.categories)}) "
+        f"plafonnée à {curation.food_cap} lieux "
+        f"({curation.diversity.group_caps.food.max_share:.0%})",
         f"             classement = {curation.ranking.quality:g} x qualité + "
         f"{curation.ranking.osm_notoriety_proxy:g} x osm_notoriety_proxy ; "
         f"part max par catégorie {curation.diversity.max_share_per_category:.0%}",

@@ -1,6 +1,7 @@
 # ADR 006 : enrichissement des lieux et sélection du catalogue
 
-**Statut :** accepté (semaine 3, étape E5 ; décisions validées avant E5.4)
+**Statut :** accepté (semaine 3, étape E5 ; décisions validées avant E5.4) ; implémenté jusqu'à
+E5.7 (commande `python -m etl enrich`)
 
 ## Contexte
 Les étapes E2 à E4 ont produit, pour la collecte `20261206T121825Z`, 823 lieux nettoyés
@@ -353,22 +354,48 @@ Le schéma de base (E6, migration n° 2) suivra ce modèle : `cost_origin`, `dur
 ## Sorties
 E5 ne lit que les sorties E3/E4 et la configuration ; elle écrit dans
 `data/processed/<run>/enriched/` (ignoré par Git). Les fichiers ne contiennent aucune date
-d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octets.
+d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octets. Sérialisation du
+projet (`etl/transform/output.py`) : UTF-8 sans échappement, indentation de 2, saut de ligne
+final ; ordre des lieux par `place_id` (catalogue : par rang) et ordre des clés fixé par le code.
 
-**`places_enriched.json`** : tous les lieux d'E3.
+### Contrat retenu pour E5.7
+Le contrat initial (`name.scripts[]`, `values` étendu à l'adresse et aux contacts, `warnings[]`
+et `provenance` globaux) supposait des structures absentes des sorties E3. Il a été revu avant
+l'implémentation pour **reprendre les données telles qu'elles existent, sans rien inventer** :
+
+- **Nom** : structure E3 conservée (`display`, `display_source`, `original`, `variants`,
+  `match_keys`, `changes`, `source`) ; aucun champ `scripts[]`.
+- **Coordonnées** : `precision` ajoutée selon `coord_source` : `node` → `exact`,
+  `way_center` et `relation_center` → `approx_center` ; une autre valeur est une erreur.
+- **Attributs** : `attributes`, `tags`, `tag_origins`, `tag_conflicts`, `sources` sont copiés
+  d'E3 sans modification ; un champ facultatif absent d'E3 reste absent.
+- **Valeurs calculées** : seuls `cost_mad`, `visit_duration_min`, `opening_hours` et
+  `assumed_opening_hours` sont dans `values`, chacun avec sa provenance (D6) ; les autres champs
+  gardent la provenance E3 de leur attribut.
+- **Avertissements** : par lieu dans `warnings` (`clean` d'E3, `values` d'E5.2, `hours` d'E5.3) ;
+  comptés par code dans le rapport, qui sépare les avertissements globaux (décisions).
+- **Distributions** : comptages par valeur pour les variables catégorielles,
+  `{count, min, max, median}` pour les scores ; médiane d'un nombre pair de valeurs arrondie à
+  6 décimales (`ROUND_HALF_UP`).
+- **Catalogue** : enregistrement enrichi complet de chaque lieu retenu, plus `selection`.
+- Pas d'option `--dry-run`.
+
+### `places_enriched.json` : tous les lieux d'E3
 
 ```text
-{ format_version, run_id,
-  inputs: {clean_sha256, hours_sha256, duplicates_sha256, categories_sha256, curation_sha256, decisions_sha256},
-  scoring: {version, reliability, completeness, quality_formula, min_quality,
+{ format_version: 1, run_id,
+  inputs: {clean_sha256, duplicates_sha256, hours_sha256, categories_sha256, curation_sha256, decisions_sha256},
+  scoring: {version, decimal_places, rounding, reliability, completeness, quality_formula, min_quality,
             osm_notoriety_proxy_signals, ranking_weights, tourism_relevance_rules},
   count,
   places: [ {
-    place_id, category,
-    name: {display, original, fr, ar, en, scripts[]},
-    coordinates: {lat, lon, precision: "exact" | "approx_center"},
-    values: {cost_mad, visit_duration_min, opening_hours, assumed_opening_hours,
-             address, website, phone, wikidata, wikipedia, description, cuisine},   ← objets de provenance
+    place_id, category, other_categories, name, name_alternatives,        ← copiés d'E3
+    coordinates: {lat, lon, coord_source, source, precision: "exact" | "approx_center"},
+    attributes, tags, tag_origins, tag_conflicts, sources,               ← copiés d'E3
+    merged_group_id,
+    values: {cost_mad, visit_duration_min: {value, status, origin, basis, source, observed_at},
+             opening_hours: {record (E4), origin, basis, source, observed_at},
+             assumed_opening_hours: {value: {raw, weekly, is_24_7} | null, status, origin, basis, source, observed_at}},
     scores: {reliability: {score, components: {name, position}},
              completeness: {score, components: {hours, description, reference, contact, address, practical}},
              quality, osm_notoriety_proxy: {score, signals}, rank_score},
@@ -376,21 +403,29 @@ d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octet
     tourism_relevance: {value: "primary" | "secondary" | "service" | "not_relevant", signals[]},
     ambiguity: {group_ids[], component_id, resolution: "none" | "resolved_by_decision" | "unresolved"},
     decisions: [ {decision_index, action, role: "keep" | "drop" | "exclude" | "keep_separate", reason} ],
-    excluded_by_decision, warnings[], provenance } ] }
+    excluded_by_decision,
+    warnings: {clean: [code], values: [{code, message}], hours: [{code, message}]} } ] }
 ```
 
-**`catalogue.json`** : les lieux sélectionnés, seule entrée d'E6.
+`decisions_sha256` vaut `null` si `catalogue_decisions.yaml` est absent (aucune décision).
+
+### `catalogue.json` : les lieux sélectionnés, seule entrée d'E6
 
 ```text
-{ format_version, run_id, inputs: {enriched_sha256, curation_sha256, decisions_sha256}, count,
+{ format_version: 1, run_id, inputs: {enriched_sha256, curation_sha256, decisions_sha256}, count,
   places: [ { …enregistrement enrichi…, selection: {rank, rank_in_category, phase: "minimum" | "target" | "fill"} } ] }
 ```
 
-**`selection_report.json`**
+Chaque lieu, sans son bloc `selection`, est identique à son enregistrement dans
+`places_enriched.json`.
+
+### `selection_report.json`
 
 ```text
-{ format_version, run_id,
-  parameters: {bounds, target_total, quotas, max_share_per_category, group_caps, min_quality, ranking_weights},
+{ format_version: 1, run_id,
+  inputs: {enriched_sha256, catalogue_sha256, curation_sha256, decisions_sha256},
+  parameters: {bounds, target_total, quotas, max_share_per_category, category_share_cap, group_caps,
+               min_quality, ranking_weights, order, phases, reason_priority},
   totals: {input, eligible, ineligible, excluded_by_decision, not_relevant, candidates,
            ambiguous_blocked, removed_by_food_cap, selected, target_reached},
   by_category: [ {category, input, eligible, not_relevant, excluded_by_decision, candidates,
@@ -402,18 +437,80 @@ d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octet
   unmet_targets: [ {category, target, selected, candidates_available, reason} ],
   alerts: ["below_min_total" | "food_cap_below_min"],
   components: [ {component_id, members, candidates, representatives, blocked: [ {place_id, kept} ], separated} ],
-  exclusions: {ineligible: [ {place_id, reasons} ], by_decision: [ … ], not_relevant: [ … ],
-               ambiguous_blocked: [ {place_id, component_id, kept} ], removed_by_food_cap: [ … ]},
+  exclusions: {ineligible, by_decision, not_relevant, removed_by_food_cap: [ {place_id, category, reason, reasons[], component_id} ],
+               ambiguous_blocked: [ {place_id, component_id, kept} ]},
   rejected: [ {place_id, category, reason, reasons[], component_id} ],
   review_list: [ {place_id, category, name, reason: "secondary_relevance"} ],
   decisions: {applied: [ … ], unmatched: [ … ]},
-  distributions: {quality, rank_score, osm_notoriety_proxy, hours_status, cost_origin, duration_origin},
-  warnings: [ … ] }
+  distributions: {all | selected: {quality, rank_score, osm_notoriety_proxy: {count, min, max, median},
+                                   hours_status, cost_origin, duration_origin: {valeur: nombre}}},
+  warnings: {places: {clean, values, hours: {code: nombre}},
+             global: {decisions: {by_code, items: [ {code, message} ]}}} }
 ```
 
-`by_category` liste toujours les 9 catégories, même avec 0 lieu sélectionné. `parameters`
-reprend aussi `category_share_cap` (51), le plafond du groupe food (68), l'ordre de tri, les phases
-et `reason_priority`. E5.6 produit ce contenu (`SelectionResult.report_dict()`) ; E5.7 y ajoute
+Une valeur absente compte sous `missing` dans `cost_origin` et `duration_origin`.
+
+### Chaîne d'empreintes
+Les trois fichiers sont construits dans cet ordre, chacun avec les empreintes SHA-256 des octets
+exacts des précédents :
+
+- `places_enriched.json` enregistre les empreintes des entrées E3/E4 et de la configuration ;
+- `catalogue.json` enregistre celle de `places_enriched.json` ;
+- `selection_report.json` enregistre celles de `places_enriched.json` et de `catalogue.json`.
+
+Le rapport ne contient pas sa propre empreinte (un fichier ne peut pas s'inclure) : elle figure
+seulement dans le résumé affiché par la commande.
+
+Les empreintes de configuration sont calculées sur les octets lus **une seule fois** au début de
+l'exécution. La configuration est rechargée depuis ces octets (copie privée) : `categories.yaml`
+et `curation.yaml` doivent donner exactement la configuration utilisée par les calculs, sinon
+l'exécution s'arrête ; les décisions appliquées sont celles de ces octets. Un changement sans effet
+sur la configuration chargée (commentaire) est accepté et actualise l'empreinte.
+
+### Contrôles avant publication
+Rien n'est publié si l'un de ces contrôles échoue :
+
+- identifiants de `places_enriched.json` = lieux d'entrée ; identifiants du catalogue =
+  `selected_ids()`, dans l'ordre, avec rangs et phases de `SelectionResult` ;
+- comptes concordants (`count`, longueur des listes, `totals.input`, `totals.selected`),
+  empreintes chaînées et `run_id` identiques ;
+- empreintes des entrées E3/E4 et des trois fichiers de configuration recalculées : un fichier
+  modifié pendant l'exécution fait refuser la publication.
+
+### Publication groupée
+Les trois fichiers sont remplacés ensemble (`etl/enrich/publish.py`) :
+
+1. reprise d'une publication interrompue (voir ci-dessous) ;
+2. écriture des trois fichiers dans `.enriched.staging/` (écriture atomique de chaque fichier :
+   fichier temporaire, `fsync`, `os.replace`), puis relecture et contrôle de leurs SHA-256 ;
+3. si `enriched/` existe : renommage en `.enriched.previous/` (sauvegarde) ;
+4. renommage de `.enriched.staging/` en `enriched/` ; en cas d'échec, la sauvegarde est
+   restaurée ;
+5. relecture des fichiers publiés ; en cas d'écart, retour à l'ancienne publication ;
+6. suppression de la sauvegarde ; un échec n'est qu'un avertissement, la sauvegarde est
+   supprimée à l'exécution suivante.
+
+Ce n'est **pas une transaction atomique du système de fichiers** : chaque renommage de dossier
+l'est, mais le remplacement en demande deux. `enriched/` contient l'ancien jeu complet ou le
+nouveau jeu complet, jamais un mélange ; entre les étapes 3 et 4, il n'existe pas. Une seule
+publication à la fois par collecte est supposée (aucun verrou).
+
+**Reprise** (au début de chaque exécution, avant tout calcul) : sauvegarde présente sans
+`enriched/` → la sauvegarde est restaurée ; sauvegarde et `enriched/` présents → la sauvegarde
+n'est supprimée que si `enriched/` contient les trois fichiers, sinon arrêt ; staging restant →
+supprimé. Les actions effectuées sont affichées en avertissement. Si la restauration échoue, la
+sauvegarde n'est **jamais supprimée** et l'erreur donne son chemin pour une récupération manuelle.
+
+**Montage Windows (9p/drvfs) du conteneur**, testé sur le volume réel : un dossier ne peut pas en
+remplacer un autre non vide (`ENOTEMPTY`), d'où la sauvegarde intermédiaire, et un renommage est
+refusé (`EACCES`) si un fichier du dossier est ouvert par un programme (éditeur, visionneuse) ;
+l'erreur le signale. Les dossiers ne sont pas synchronisés (`fsync`) : après une coupure de
+courant, le dernier renommage peut être perdu, et la reprise ramène à un état cohérent.
+
+### Contenu du rapport
+`by_category` liste toujours les 9 catégories, même avec 0 lieu sélectionné. Dans `parameters`,
+`category_share_cap` vaut 51 et le plafond du groupe food 68 ; `order`, `phases` et
+`reason_priority` décrivent l'ordre de tri, les phases et la priorité des motifs. E5.6 produit ce contenu (`SelectionResult.report_dict()`) ; E5.7 y ajoute
 `format_version`, `inputs`, `tourism_relevance`, `distributions` et `warnings`.
 
 Les compteurs `ineligible`, `not_relevant` et `excluded_by_decision` sont **distincts et peuvent se
@@ -426,8 +523,8 @@ décision : `{index, action, place_ids, reason, status, missing}`.
 Simulation en mémoire, sans écriture, sur la collecte `20261206T121825Z`, avec exactement les
 règles ci-dessus. Elle a été refaite avec l'implémentation E5.6 (`select_catalogue()`, décision
 Jemaa el-Fna d'E5.5) : les chiffres ci-dessous sont ceux qu'elle produit, déterministes et sans
-modification des entrées. Les chiffres définitifs seront ceux produits par E5.7 et reportés dans
-`docs/data-pipeline.md`.
+modification des entrées. La publication réelle d'E5.7 produit exactement ces chiffres (résultats
+et validation dans `docs/data-pipeline.md`).
 
 | Étape | Lieux |
 |---|---|
@@ -526,7 +623,8 @@ l'implémentation : les totaux (139, −21, 118, 47) sont inchangés.
 - **`access=customers` comme exclusion** : aurait écarté le palais Bahia.
 
 ## Conséquences
-- Nouveau paquet `backend/etl/enrich/` et commande `python -m etl enrich --run <id>`.
+- Nouveau paquet `backend/etl/enrich/` et commande
+  `python -m etl enrich [--run RUN_ID|latest] [--config-dir DOSSIER]`.
 - `curation.yaml` est modifié (objectif 170, quotas, `group_caps.food`, poids et nom de
   `osm_notoriety_proxy`), et sa validation est renforcée.
 - Nouveau fichier `etl/config/catalogue_decisions.yaml`.
@@ -576,6 +674,6 @@ Branche `feature/s3-e5-enrichissement-selection`, un commit local par sous-étap
 | E5.4 | Fiabilité, complétude, qualité, `osm_notoriety_proxy`, `tourism_relevance` | `etl/enrich/scoring.py`, `etl/enrich/relevance.py`, `tests/unit/test_enrich_scoring.py`, `tests/unit/test_enrich_relevance.py` | `etl/config/curation.yaml` (pondérations), `etl/settings.py`, `etl/cli.py` (résumé `config`), `tests/unit/test_etl_settings.py`, `tests/unit/test_etl_cli.py`, `docs/data-pipeline.md` (nom des pondérations), `docs/adr/006-enrichissement-selection.md` (statut et précisions) |
 | E5.5 | Décisions humaines et groupes ambigus | `etl/config/catalogue_decisions.yaml`, `etl/enrich/decisions.py`, `tests/unit/test_enrich_decisions.py` | `docs/adr/006-enrichissement-selection.md` (D4 précisée) ; `etl/settings.py` inchangé (chargeur dédié) |
 | E5.6 | Sélection (représentants, règle d'admission, phases, contrôle final, motifs, objectif plafond jamais forcé) ; étape pure, sans écriture | `etl/enrich/selection.py`, `tests/unit/test_enrich_selection.py` | `etl/config/curation.yaml` (objectif, quotas, `group_caps`), `etl/settings.py`, `tests/unit/test_etl_settings.py`, `docs/adr/006-enrichissement-selection.md` (précisions E5.6) |
-| E5.7 | Commande `enrich`, écriture des trois fichiers, documentation | `etl/enrich/service.py`, `etl/enrich/command.py`, `tests/unit/test_enrich_service.py`, `tests/unit/test_etl_cli_enrich.py` | `etl/cli.py`, `docs/data-pipeline.md` |
+| E5.7 | Construction, contrôle et publication groupée des trois fichiers, commande `enrich`, documentation | `etl/enrich/publish.py`, `etl/enrich/service.py`, `etl/enrich/command.py`, `tests/unit/test_enrich_publish.py`, `tests/unit/test_enrich_service.py`, `tests/unit/test_etl_cli_enrich.py` | `etl/cli.py` (sous-commande `enrich`, libellé de sélection de `config`), `tests/unit/test_etl_cli.py`, `docs/data-pipeline.md`, `docs/adr/006-enrichissement-selection.md` (contrat de sortie, publication) |
 
 Aucune sous-étape ne touche `app/`, `alembic/`, `mobile/`, les données E2 à E4 ni PostgreSQL.
