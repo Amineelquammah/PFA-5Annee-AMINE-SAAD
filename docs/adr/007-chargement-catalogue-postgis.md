@@ -350,6 +350,54 @@ la session synchrone suffisent à B1. B1 traitera `GET /api/v1/categories`, `GET
 l'ADR 006) et l'attribution ODbL. L'application mobile (6 catégories sur 9) sera alignée à ce
 moment.
 
+### Décisions complémentaires d'E6.2 (amendement E6.2)
+Ces quatre décisions précisent la mise en œuvre du lecteur et de la conversion (E6.2 :
+`reader.py`, `mapping.py`) sur des points que les décisions D1 à D10 et la section 6 ne
+fixaient pas. Elles n'en modifient aucune.
+
+**D-A. Résolution de `latest`**. **Décision** : `latest` sélectionne la collecte la plus récente
+qui dispose d'une publication `enriched/` **complète** (les trois fichiers présents), comme le
+prévoit la section 6 (étape 1). Une collecte plus récente dont la publication est incomplète
+(par exemple interrompue pendant le remplacement, `enriched/` absent et `.enriched.previous/`
+présent) est **ignorée**. Le refus de l'étape 2 (`.enriched.staging/` ou `.enriched.previous/`
+présent) porte **uniquement** sur la collecte retenue, explicite ou résolue par `latest` ; il
+n'est pas étendu aux autres collectes. La collecte retenue est toujours une publication
+complète, dont la chaîne d'empreintes est vérifiée (D9).
+
+**D-B. Lecture et conversion des nombres**. **Décision** :
+- le JSON est lu sans conversion des nombres ; `enriched` conserve les nombres tels qu'ils
+  figurent dans le JSON source (D3, enregistrement à l'identique) ;
+- les colonnes `NUMERIC` sont alimentées par `Decimal(repr(x))` : E5 écrit des scores arrondis
+  à 6 décimales (`float` d'un `Decimal`, ou entier si la valeur est entière) et `repr` restitue
+  leur écriture décimale exacte ;
+- `NaN`, `Infinity` et `-Infinity` sont refusés, où qu'ils apparaissent ;
+- aucune valeur n'est arrondie ni tronquée : un nombre qui ne respecte pas la précision attendue
+  est un refus ; précision maximale : 6 décimales pour `scores.quality`, `scores.rank_score` et
+  `scores.osm_notoriety_proxy.score` (D6, `NUMERIC(7,6)`), 2 décimales pour
+  `values.cost_mad.value` (`NUMERIC(8,2)`) ;
+- `values.visit_duration_min.value`, `selection.rank` et `selection.rank_in_category` doivent
+  être des entiers JSON stricts (un booléen ou un nombre à virgule, même `60.0`, est refusé) ;
+- plages et types : ceux de cet ADR et des modèles, contrôlés avant toute écriture : scores
+  dans [0, 1] (D6), coût ≥ 0 et représentable en `NUMERIC(8,2)`, durée > 0, rangs > 0 (section
+  5) ; une valeur `missing` reste `NULL`, avec son origine `NULL`.
+
+**D-C. Configuration `categories.yaml`**. **Décision**, pour la vérification de D9 :
+1. `categories.yaml` est lu **une seule fois**, en octets ;
+2. son SHA-256 est calculé sur ces octets et comparé à `categories_sha256` (D9) ;
+3. `CategoriesConfig` est revalidée à partir de **ces mêmes octets** ;
+4. le résultat est comparé à la configuration reçue par le chargeur (chargée au démarrage de la
+   commande) ; s'ils diffèrent, le fichier a changé depuis son chargement et le chargement est
+   **refusé**.
+
+Ainsi l'empreinte vérifiée, les catégories écrites en base (D9) et les replis utilisés par D8
+proviennent exactement du même contenu. Même principe qu'E5.7 (`snapshot_config`,
+`verify_config`, `etl/enrich/service.py`).
+
+**D-D. Coordonnées**. **Décision** : `mapping.py` fournit `lon` et `lat` comme nombres, repris de
+`coordinates` ; E6.3 construit la géométrie avec `ST_SetSRID(ST_MakePoint(lon, lat), 4326)`
+(section 5). E6.2 n'a aucune dépendance à PostGIS (ni fonction spatiale, ni connexion) et reste
+testable sans base (section 9).
+
 ## 5. Modèle relationnel cible (migration n° 2)
 **`categories`** : inchangée, sauf la structure documentée de `default_opening_hours` (D8).
 
