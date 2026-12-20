@@ -25,7 +25,9 @@ class Category(TimestampMixin, Base):
     # Valeurs par défaut appliquées aux lieux dont la donnée est absente.
     default_duration_min: Mapped[int]
     default_cost_mad: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=0, server_default="0")
-    # Format normalisé : {"mo": [["09:00", "18:00"]], "tu": [], ...}
+    # Horaires SUPPOSÉS de la catégorie (origine « assumed », jamais confirmés), format E4 :
+    # {"raw": "Mo-Su 09:00-18:00", "weekly": {"mo": [{"start", "end", "state"}], ...},
+    #  "is_24_7": false} (ADR 007, D8).
     default_opening_hours: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     pois: Mapped[list[Poi]] = relationship(back_populates="category")
