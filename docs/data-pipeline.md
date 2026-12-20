@@ -1,6 +1,6 @@
 # Pipeline de données touristiques
 
-> État : **étapes E1 (préparation), E2 (collecte Overpass) et E3 (nettoyage et dédoublonnage)**. Ce document sera complété à chaque étape de la semaine 2.
+> État : **étapes E1 (préparation) à E5 (enrichissement et sélection du catalogue)**. Le chargement en base (E6) reste à faire.
 
 ## Objectif
 
@@ -49,11 +49,23 @@ backend/etl/
 ├── hours/               E4 : horaires d'ouverture (logique dans app/domain/opening_hours/)
 │   ├── service.py         lecture d'E3, analyse de chaque lieu, rapport, conservation vérifiée
 │   └── command.py         sous-commande hours et rapport affiché
+├── enrich/              E5 : enrichissement et sélection (ADR 006)
+│   ├── inputs.py, schema.py  E5.1 : lecture et rapprochement des sorties E3/E4
+│   ├── values.py          E5.2 : coût et durée avec provenance
+│   ├── hours.py           E5.3 : horaires supposés, séparés des horaires réels
+│   ├── scoring.py         E5.4 : fiabilité, complétude, qualité, osm_notoriety_proxy
+│   ├── relevance.py       E5.4 : pertinence touristique
+│   ├── decisions.py       E5.5 : décisions humaines et groupes ambigus
+│   ├── selection.py       E5.6 : sélection du catalogue (étape pure, sans écriture)
+│   ├── service.py         E5.7 : orchestration, construction et contrôle des trois fichiers
+│   ├── publish.py         E5.7 : publication groupée et reprise
+│   └── command.py         sous-commande enrich et résumé affiché
 └── config/
-    ├── pipeline.yaml          paramètres techniques
-    ├── categories.yaml        catégories et règles OpenStreetMap
-    ├── curation.yaml          règles de sélection du catalogue
-    └── review_decisions.yaml  décisions humaines sur les doublons ambigus (E3)
+    ├── pipeline.yaml              paramètres techniques
+    ├── categories.yaml            catégories et règles OpenStreetMap
+    ├── curation.yaml              règles de sélection du catalogue
+    ├── review_decisions.yaml      décisions humaines sur les doublons ambigus (E3)
+    └── catalogue_decisions.yaml   décisions humaines de curation du catalogue (E5.5)
 ```
 
 La logique des horaires est dans `backend/app/domain/opening_hours/` pour être réutilisée par l'API :
@@ -418,6 +430,77 @@ backend/data/processed/<collecte>/hours/   (ignoré par Git)
 - deux exécutions produisent des fichiers identiques ; les sorties E3 et les données brutes sont
   inchangées.
 
+## Enrichissement et sélection (E5) : `python -m etl enrich`
+
+Règles, contrat des fichiers et publication : voir [ADR 006](adr/006-enrichissement-selection.md).
+
+### Principes
+
+- les sorties E3/E4 et la configuration sont **lues seulement** ; leurs empreintes SHA-256 sont
+  enregistrées puis vérifiées avant publication : un fichier modifié pendant l'exécution fait
+  refuser la publication ;
+- rien n'est inventé : les données E3 et E4 sont copiées telles quelles, chaque valeur calculée
+  indique son origine (`osm`, `estimated`, `assumed`, `manual`) ;
+- l'objectif de 170 lieux est un plafond, jamais forcé : les manques sont signalés dans le rapport ;
+- sorties déterministes, sans date d'exécution ;
+- les trois fichiers sont publiés ensemble ou pas du tout.
+
+### Étapes
+
+Chaque étape est appelée une seule fois, dans cet ordre :
+
+1. résolution de la collecte (`--run`, `latest` par défaut) et reprise d'une publication
+   interrompue ;
+2. lecture unique des octets de configuration, contrôle de leur cohérence avec la configuration
+   chargée, décisions de `catalogue_decisions.yaml` ;
+3. E5.1 lecture et rapprochement des entrées ; E5.2 coût et durée ; E5.3 horaires supposés ;
+   E5.4 scores et pertinence ; E5.5 décisions humaines ; E5.6 sélection ;
+4. E5.7 construction des trois documents, contrôles (identifiants, rangs et phases, comptes,
+   chaîne d'empreintes, entrées et configuration inchangées), publication.
+
+### Sorties
+
+```
+backend/data/processed/<collecte>/enriched/   (ignoré par Git)
+├── places_enriched.json    tous les lieux : données E3/E4, valeurs calculées, scores, pertinence,
+│                           décisions, avertissements ; empreintes des entrées et de la configuration
+├── catalogue.json          lieux sélectionnés : enregistrement enrichi complet + rang et phase ;
+│                           empreinte de places_enriched.json
+└── selection_report.json   paramètres, totaux, catégories, quotas, exclusions, motifs, liste de
+                            revue, distributions, avertissements ; empreintes des deux autres fichiers
+```
+
+Le rapport ne contient pas sa propre empreinte ; la commande affiche celles des trois fichiers.
+
+Pendant la publication apparaissent, à côté de `enriched/`, `.enriched.staging/` (nouveau jeu en
+préparation) et `.enriched.previous/` (sauvegarde de l'ancien jeu le temps du remplacement). Ils
+disparaissent à la fin ; s'ils restent après une interruption, l'exécution suivante les traite
+avant tout calcul. Si la restauration d'une sauvegarde échoue, celle-ci est conservée et l'erreur
+indique son chemin (`Récupération manuelle : …`). Sur le volume Windows monté dans le conteneur,
+un fichier de `enriched/` ouvert dans un éditeur peut faire échouer le remplacement (`EACCES`) :
+le fermer puis relancer.
+
+### Résultat sur la collecte réelle `20261206T121825Z`
+
+- 823 lieux enrichis, 820 éligibles, 2 exclus par décision (Jemaa el-Fna), **818 candidats** ;
+- **170 lieux sélectionnés** : 75 en phase `minimum`, 80 en `target`, 15 en `fill` ;
+- restaurants et cafés : 68 / 170 = 40 %, égal au plafond ; aucun lieu retiré par le contrôle final
+  du plafond (`removed_by_food_cap` 0) ;
+- 17 candidats bloqués par ambiguïté (15 composantes, un représentant chacune) ;
+- minimum impossible : `religious_site`, 1 candidat pour un minimum de 3 (`not_enough_candidates`).
+  Aucun autre objectif non atteint ni aucune alerte globale ; le minimum impossible de
+  `religious_site` est signalé séparément ;
+- fichiers : `places_enriched.json` 10 197 253 octets, `catalogue.json` 2 208 296 octets,
+  `selection_report.json` 166 813 octets ;
+- deux exécutions successives produisent les mêmes SHA-256 pour les trois fichiers ; les sorties
+  E3/E4 et la configuration sont inchangées ;
+- audit en lecture seule des trois fichiers : 10 vérifications sur 10 réussies (JSON valides,
+  nombres de lieux, identifiants, rangs, phases, plafond restauration, quota impossible, empreintes,
+  cohérence des statistiques, distributions et avertissements avec les données).
+
+Détail par catégorie, motifs de non-sélection et limites : [ADR 006](adr/006-enrichissement-selection.md),
+« Résultats de simulation » (chiffres identiques à la publication réelle).
+
 ## Commandes
 
 Elles s'exécutent dans le conteneur `api` :
@@ -432,6 +515,8 @@ docker compose run --rm api python -m etl transform                # nettoyer la
 docker compose run --rm api python -m etl transform --run 20261206T121825Z
 docker compose run --rm api python -m etl hours                    # horaires de la dernière sortie E3
 docker compose run --rm api python -m etl hours --run 20261206T121825Z
+docker compose run --rm api python -m etl enrich                   # enrichir la dernière collecte
+docker compose run --rm api python -m etl enrich --run 20261206T121825Z
 ```
 
 Une collecte en cours s'interrompt proprement avec `Ctrl+C`. La commande affiche alors la ligne à
@@ -442,10 +527,10 @@ Le dossier de configuration peut aussi être fourni par la variable d'environnem
 | Code de sortie | Signification |
 |---|---|
 | 0 | Succès |
-| 1 | Configuration invalide ; collecte introuvable, incomplète ou corrompue ; `review_decisions.yaml` mal formé ; sortie E3 introuvable ou incohérente (`hours`) |
+| 1 | Configuration invalide ; collecte introuvable, incomplète ou corrompue ; `review_decisions.yaml` mal formé ; sortie E3 introuvable ou incohérente (`hours`) ; entrées E3/E4 introuvables ou incohérentes, `catalogue_decisions.yaml` mal formé, échec d'une étape, d'un contrôle ou de la publication (`enrich`) |
 | 2 | Commande mal utilisée |
-| 3 | Collecte incomplète : au moins un lot en échec, à relancer avec `--resume` |
-| 130 | Collecte interrompue par l'utilisateur (`Ctrl+C`) |
+| 3 | `extract` uniquement : collecte incomplète, au moins un lot en échec, à relancer avec `--resume` |
+| 130 | `extract` uniquement : collecte interrompue par l'utilisateur (`Ctrl+C`) |
 
 ## Tests
 
@@ -459,6 +544,18 @@ d'Overpass sont simulées avec `respx`, à partir de fichiers dans `tests/fixtur
 Les 107 valeurs `opening_hours` réelles et leur classement attendu, relu en revue, sont versionnés
 dans `tests/fixtures/hours/real_values.yaml`. Une mise à jour de la bibliothèque, ou une correction
 qui changerait le sens d'une de ces valeurs, fait échouer les tests.
+
+Les tests d'E5.7 travaillent dans des dossiers temporaires, sur des jeux contrôlés traités par les
+vraies fonctions E5.1 à E5.6 :
+
+| Fichier | Tests | Contenu |
+|---|---|---|
+| `test_enrich_publish.py` | 24 | publication, remplacement, échecs à chaque étape, restauration, reprise, sauvegarde conservée si la restauration échoue, aucun fichier ouvert pendant les renommages |
+| `test_enrich_service.py` | 73 | construction des documents (40), orchestration de `run_enrich` (24), empreintes de configuration (9) |
+| `test_etl_cli_enrich.py` | 19 | sous-commande `enrich` : aide, résumé, chemins, avertissements, erreurs et codes de sortie |
+
+Validation d'E5.7, dans le conteneur `api` : `pytest -q` (1 183 tests réussis, 1 test `live`
+désélectionné), `ruff check .` et `ruff format --check .` sans erreur.
 
 Un test sur un vrai serveur Overpass, avec une seule petite requête, est exclu par défaut. Il se
 lance manuellement :

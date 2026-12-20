@@ -91,3 +91,16 @@ def test_module_entry_point_runs_as_subprocess() -> None:
 
     assert result.returncode == 0, result.stderr
     assert "Configuration valide" in result.stdout
+
+
+def test_summary_states_target_total_as_effective_ceiling(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    main(["config"])
+    output = capsys.readouterr().out
+
+    assert "jusqu'à 170 lieux (target_total : plafond effectif, jamais forcé à la hausse)" in output
+    assert "alerte sous 100 lieux (min_total)" in output
+    assert "max_total 300 = borne de validation de target_total" in output
+    assert "restauration (cafe, restaurant) plafonnée à 68 lieux (40%)" in output
+    assert "100 à 300 lieux" not in output
