@@ -1,0 +1,518 @@
+# ADR 007 : chargement du catalogue dans PostgreSQL/PostGIS (E6)
+
+**Statut :** accepté (semaine 3, étape E6.0). Aucune décision n'est encore implémentée : la mise
+en œuvre commence avec E6.1.
+
+Conventions de ce document : **Fait** = vérifié dans le code, la base ou les fichiers publiés
+(collecte `20261206T121825Z`) ; **Décision** = choix arrêté par cet ADR, qui suit son cycle de
+vie (proposé, puis accepté) : l'ADR étant accepté, ses décisions le sont aussi ;
+**Ouvert** = point à trancher, avec une option recommandée ; **Reporté** = sujet explicitement
+hors d'E6, confié à une étape ultérieure nommée. Tous les points ouverts de cet ADR sont
+désormais tranchés ou reportés.
+
+## 1. Contexte
+E5.7 publie trois fichiers dans `data/processed/<run>/enriched/` (ADR 006, « Sorties »). Pour la
+collecte `20261206T121825Z`, `catalogue.json` contient les 170 lieux sélectionnés, chacun avec son
+enregistrement enrichi complet et son bloc `selection`. E6 doit charger ce catalogue dans
+PostgreSQL/PostGIS pour que l'API (B1), puis la recommandation et les itinéraires, l'exploitent.
+
+L'ADR 006 annonçait pour E6 une « migration n° 2 (origines, horaires supposés, provenance,
+`source_ref`, pertinence, scores) et un chargement à partir de `catalogue.json` uniquement ». Cet
+ADR précise ces annonces à partir du schéma et des données réels.
+
+## 2. Objectifs et non-objectifs
+**Objectifs**
+- Persister les 170 lieux sélectionnés et les 9 catégories, sans perte d'information.
+- Chargement reproductible, transactionnel, réexécutable sans doublon, traçable (quelle
+  publication E5.7 est en base).
+- Requêtes géographiques (proximité, emprise) et filtres par catégorie indexés.
+- Conserver les identifiants SQL des lieux d'un chargement à l'autre (itinéraires).
+
+**Non-objectifs**
+- Aucun recalcul : scores, valeurs, horaires, décisions et sélection viennent d'E5.
+- Aucun endpoint métier (B1, D10).
+- Aucun calcul d'embedding (`pois.embedding` reste `NULL`).
+- Aucune modification d'E1 à E5.7, de leurs sorties ou de leur contrat.
+
+## 3. État existant (faits vérifiés)
+**Pile** : FastAPI, SQLAlchemy 2.0.58 **synchrone**, psycopg 3, GeoAlchemy2 0.21.0, Alembic 1.20.1
+(ADR 004). `app/core/database.py` : `build_engine(url)` (`pool_pre_ping`), `SessionLocal`
+(`autoflush=False`, `expire_on_commit=False`), `get_db()` sans commit automatique. Énumérations en
+`VARCHAR(20)` + `CHECK` (`str_enum`, `app/models/base.py`), contraintes nommées par
+`NAMING_CONVENTION`.
+
+**Base** (lecture seule, `tourisme`) : PostgreSQL 16.4, PostGIS 3.4.3, pg_trgm 1.6 ; une seule
+migration, `77e63fbd415c` (schéma initial), appliquée ; `categories`, `pois`, `itineraries`,
+`itinerary_stops` vides. `tourisme_test` : extensions présentes, tables absentes hors session de
+tests (`tests/conftest.py` migre au début et fait `downgrade base` à la fin).
+
+**`categories`** : `id` SERIAL PK, `code VARCHAR(50)` unique, `name_fr`/`name_en VARCHAR(100)`,
+`icon VARCHAR(50)` NULL, `default_duration_min INTEGER` (> 0), `default_cost_mad NUMERIC(8,2)`
+(≥ 0), `default_opening_hours JSONB` NULL, `created_at`/`updated_at`. Le commentaire du modèle
+annonce le format `{"mo": [["09:00", "18:00"]], …}`, différent du format E4.
+
+**`pois`** : `id` SERIAL PK ; `source` (`osm`|`manual`) ; `osm_type` (`node`|`way`|`relation`) et
+`osm_id BIGINT`, uniques ensemble (`uq_pois_osm`), obligatoires si `source = 'osm'`
+(`ck_pois_osm_ref_required`) ; `name VARCHAR(255)`, `name_fr`, `name_ar` ; `category_id` FK
+`categories` `ON DELETE RESTRICT` ; `description_text TEXT` ; `tags JSONB` ;
+`geom geography(Point, 4326)` (index GiST `idx_pois_geom`) ; `address VARCHAR(500)` ;
+`opening_hours_raw TEXT`, `opening_hours JSONB`, `hours_status` (`verified`, `osm_parsed`,
+`osm_unparsed`, `unknown`) ; `estimated_cost_mad NUMERIC(8,2)`, `visit_duration_min INTEGER` ;
+`popularity_score REAL` et `data_quality REAL` (CHECK 0 à 1) ; `embedding REAL[]` (384) ;
+`curation_status` (`auto`|`reviewed`) ; `is_active BOOLEAN` (défaut `true`) ; index trigram sur
+`name`, index sur `category_id`.
+
+**`itinerary_stops.poi_id`** : FK `pois.id` `ON DELETE RESTRICT` : un lieu utilisé par un
+itinéraire ne peut pas être supprimé.
+
+**Contrat `catalogue.json`** (170 lieux) :
+- en-tête : `format_version` 1, `run_id`, `inputs {enriched_sha256, curation_sha256,
+  decisions_sha256}`, `count`, `places` ;
+- `place_id` : `osm:<type>/<id>` (139 node, 26 way, 5 relation), unique ; identifiant OSM maximal
+  14 419 694 301 (> 2³¹) ;
+- `name` : `display` (60 caractères au plus) toujours présent ; variantes optionnelles
+  (`name:fr` 31, `name:ar` 19, `name(ar)` 15, `name:en` 58…) ;
+- `coordinates` : `lat`/`lon` flottants (jusqu'à 7 décimales), `coord_source`, `source`,
+  `precision` (139 `exact`, 31 `approx_center`) ;
+- `attributes` : 11 attributs toujours présents (`value` `null` si `missing`) ; `street` est la
+  valeur **normalisée par E3** (1 lieu diffère du tag brut : apostrophe typographique) ;
+- `tags` : tags OSM bruts ; `addr:street` 86, `addr:housenumber` 53, `addr:postcode` 49,
+  `addr:city` 29, `addr:housename` 2, `addr:suburb` 2 ; valeurs non normalisées
+  (`"40 000"`, `"marrakech"`, `"Marrakech ⵎⵕⵕⴰⴽⵯⵛ مراكش"`) ;
+- `values.cost_mad` / `visit_duration_min` : `{value, status, origin, basis, source,
+  observed_at}` ; `present` pour les 170 (coût 0 à 200 : 166 `estimated`, 4 `osm` ; durée 30 à
+  90, `estimated`), mais le contrat admet `missing` (`value` et `origin` `null`) ;
+- `values.opening_hours.record` : enregistrement E4 (`raw`, `weekly`, `hours_status`…) ;
+  86 `osm_parsed`, 84 `unknown` ; `values.assumed_opening_hours` : 84 `present`
+  (`{raw, weekly, is_24_7}`, origine `assumed`), 86 `missing` ;
+- `scores` : `quality`, `rank_score` et `osm_notoriety_proxy.score` dans [0, 1], au plus
+  6 décimales (`ROUND_HALF_UP`, E5.4) ;
+- `tourism_relevance.value` (62 primary, 40 secondary, 68 service), `eligibility`, `ambiguity`,
+  `decisions`, `excluded_by_decision`, `warnings {clean, values, hours}` ;
+- `selection {rank 1 à 170, rank_in_category, phase: minimum|target|fill}`.
+
+**Empreintes publiées** (`categories_sha256`, voir D9) : `places_enriched.json.inputs` contient
+`clean_sha256`, `duplicates_sha256`, `hours_sha256`, **`categories_sha256`**, `curation_sha256`,
+`decisions_sha256` (code : `places_enriched_document`, `etl/enrich/service.py`) ;
+`catalogue.json.inputs` ne contient **pas** `categories_sha256` ; `selection_report.json.inputs`
+contient `enriched_sha256`, `catalogue_sha256`, `curation_sha256`, `decisions_sha256`. Sur la
+collecte réelle, `categories_sha256` (`8312960e…`) est égal à l'empreinte actuelle de
+`etl/config/categories.yaml`.
+
+## 4. Décisions
+### D1. Étendre `pois` plutôt que créer une table
+**Décision** : la migration n° 2 étend `pois`. `itinerary_stops.poi_id` reste la seule référence
+aux lieux ; aucune table parallèle ni duplication. Conséquences : les contraintes existantes sont
+conservées (`uq_pois_osm`, RESTRICT) ; les lieux `manual` restent possibles (voir D2) ; la
+migration ajoute des colonnes et des contraintes, sans supprimer de table.
+
+### D2. Identifiant métier `place_id`
+**Décision** : la clé primaire reste `id` (entier, référencée par `itinerary_stops`). Ajout de
+`place_id VARCHAR(40) NOT NULL`, unique : identifiant stable produit par E3 et repris tel quel.
+Le rang (`selection.rank`) n'est jamais un identifiant : il change à chaque sélection.
+
+Cohérence avec `osm_type`/`osm_id` : pour `source = 'osm'`, ils sont déduits du `place_id` et une
+contrainte `CHECK (source <> 'osm' OR place_id = 'osm:' || osm_type || '/' || osm_id)` les garde
+alignés ; `uq_pois_osm` est conservée. 40 caractères couvrent `osm:relation/` suivi de 19
+chiffres (BIGINT).
+
+**Décision** : le préfixe `manual:` est **réservé** aux identifiants des lieux de source
+`manual` : aucun lieu d'une autre source ne peut avoir un `place_id` commençant par `manual:`.
+La réservation ne vaut que dans ce sens : elle ne rend **pas** le préfixe `manual:` obligatoire
+pour tous les lieux manuels.
+
+Dans le périmètre actuel, où `source` est limitée à `osm` et `manual` (énumération `poi_source`,
+CHECK existant), cette règle est garantie sans contrainte supplémentaire : un lieu qui n'est pas
+`manual` est nécessairement `osm`, et le CHECK de cohérence ci-dessus impose à tout lieu `osm` le
+format `osm:{osm_type}/{osm_id}`, qui ne peut pas commencer par `manual:`. Si une nouvelle valeur
+de `source` est ajoutée, la règle devra être garantie explicitement pour elle.
+
+E5 ne produit que des `osm:` et aucun lieu `manual` n'existe. **Reporté** : la règle de
+génération des identifiants des lieux manuels (préfixe éventuel, suffixe, unicité, stabilité)
+sera définie avec la future fonctionnalité de saisie manuelle ; E6 n'en crée aucun.
+
+### D3. Enregistrement enrichi complet en `JSONB`
+**Décision** : colonne `enriched JSONB NOT NULL` contenant l'enregistrement **complet** du lieu
+tel qu'il figure dans `catalogue.json`, **bloc `selection {rank, rank_in_category, phase}`
+compris**, à l'identique : noms et variantes, attributs et leur provenance, `sources`, scores et
+composantes, signaux, ambiguïté, décisions, avertissements, horaires E4 complets. Il garde la
+fidélité à la source E5.7. Environ 7 à 9,5 Ko par lieu (1,3 Mo pour 170).
+
+Le JSONB **ne remplace pas** les colonnes typées : filtres, tris, contraintes et index portent
+sur les colonnes, dont `rank`, `rank_in_category` et `phase`, maintenues pour les requêtes et les
+tris ; l'API lit les colonnes et ne va chercher dans `enriched` que le détail (provenance,
+composantes). Les colonnes sont dérivées du même enregistrement au même chargement : pour un lieu
+actif, `rank`, `rank_in_category` et `phase` sont égales à `enriched.selection`.
+
+Lieu désactivé (D4) : les colonnes de sélection passent à `NULL` (il n'est plus sélectionné),
+mais `enriched` reste l'enregistrement du dernier catalogue où il figurait, `selection` compris :
+c'est une trace historique, que l'API ne doit pas présenter comme la sélection en cours. Aucune
+divergence n'est possible tant que seul le chargeur écrit (voir risques).
+
+### D4. Chargement : UPSERT par `place_id` et désactivation
+**Décision**, dans **une seule transaction** :
+1. `pg_advisory_xact_lock(<clé constante du chargeur>)`, **première instruction de la
+   transaction**, avant le contrôle d'idempotence (lecture de `catalogue_loads`) et avant toute
+   écriture : un second chargement attend la fin du premier, puis voit son résultat ; le verrou
+   est libéré au commit ou au rollback ;
+2. contrôle d'idempotence (ci-dessous) ; si le catalogue est déjà chargé, fin sans écriture ;
+3. upsert des 9 catégories par `code` (jamais de suppression : RESTRICT) ;
+4. insertion d'une ligne `catalogue_loads` (empreintes, `run_id`, `places_count`, compteurs à 0)
+   et récupération de son `id` (`INSERT … RETURNING id`) ;
+5. `INSERT … ON CONFLICT (place_id) DO UPDATE` pour chaque lieu du catalogue, avec
+   `catalogue_load_id` = l'`id` obtenu à l'étape 4 : `id` du lieu inchangé, toutes les colonnes et
+   `enriched` remplacées, `is_active = true` (réactivation d'un lieu qui réapparaît : même ligne,
+   même `id`) ;
+6. lieux actifs absents du catalogue : `is_active = false`, `rank`, `rank_in_category` et `phase`
+   à `NULL` (ils ne font plus partie de la sélection) ; ils **conservent leur ancien
+   `catalogue_load_id`** (dernier chargement où ils figuraient) et leurs autres colonnes ; aucune
+   suppression, les itinéraires restent valides ;
+7. mise à jour des compteurs de la ligne `catalogue_loads` (`inserted`, `updated`,
+   `reactivated`, `deactivated`, définis ci-dessous) ;
+8. commit.
+
+La ligne `catalogue_loads` est créée **dans la même transaction** : toute erreur (contrôle,
+contrainte, interruption) annule la transaction, insertion de cette ligne comprise ; la base reste
+dans l'état du chargement précédent et `catalogue_loads` ne contient que des chargements réussis.
+
+**Catalogue déjà chargé** : si `catalogue_sha256` est celui du **dernier** chargement réussi, le
+chargeur ne modifie rien, n'ajoute **aucune** ligne à `catalogue_loads` et le signale (« déjà
+chargé »). Le verrou étant pris avant ce contrôle, deux chargements simultanés du même catalogue
+donnent un chargement et un « déjà chargé », jamais deux lignes. Si c'est celui d'un chargement plus
+ancien (retour à un catalogue antérieur), il est rechargé normalement et une nouvelle ligne
+`catalogue_loads` est créée.
+
+**Décision** : aucune option `--force` en E6. Le chargeur étant le seul écrivain de `pois` et
+`categories`, recharger le catalogue déjà chargé ne changerait rien ; un rechargement forcé ne
+sera envisagé que si une écriture hors chargeur apparaît.
+
+**Compteurs de `catalogue_loads`** : chaque lieu est classé **une seule fois**, d'après l'état de
+`pois` lu sous le verrou, avant l'étape 5 (sélection des `place_id` du catalogue avec leur
+`is_active`) :
+- `inserted` : `place_id` absent de `pois` avant le chargement (nouvelle ligne) ;
+- `updated` : `place_id` présent **et actif** avant le chargement (ligne réécrite, même si ses
+  valeurs n'ont pas changé) ;
+- `reactivated` : `place_id` présent **et inactif** avant le chargement (ligne réécrite et
+  réactivée) ; il n'est **pas** compté aussi dans `updated` ;
+- `deactivated` : lieu actif avant le chargement et absent du catalogue (étape 6).
+
+Invariant contrôlé avant le commit : `inserted + updated + reactivated = places_count` (nombre
+de lieux du catalogue) ; sinon la transaction est annulée.
+
+### D5. `osm_notoriety_proxy` n'est pas une popularité
+**Décision** : nouvelle colonne `osm_notoriety_proxy NUMERIC(7,6)`, CHECK 0 à 1. C'est un indice
+de **documentation** dans OSM et Wikidata (ADR 006, D2), pas une fréquentation ni un avis.
+`popularity_score` n'est ni alimentée ni détournée : elle reste à sa valeur par défaut (0) et
+sera réservée à une vraie popularité, si une source en apparaît.
+
+**Décision** : `popularity_score` est **conservée** sans être alimentée en E6 (aucune
+migration ne la supprime ni ne la modifie). **Reporté** : son usage ou sa suppression, lorsqu'une
+source de popularité réelle existera ou lorsque B1 aura défini ses réponses (aucun code ne la lit
+aujourd'hui).
+
+### D6. Scores en `NUMERIC(7,6)`
+**Décision** : `data_quality` (actuellement `REAL`) passe en `NUMERIC(7,6)` ; `rank_score` et
+`osm_notoriety_proxy` sont créés en `NUMERIC(7,6)`. E5.4 arrondit à 6 décimales ; un `REAL` (environ
+7 chiffres significatifs, binaire) ne restitue pas exactement ces valeurs. CHECK
+`BETWEEN 0 AND 1` sur les trois (déjà présent pour `data_quality`). Observé : `quality` 0,375 à
+0,925, `rank_score` 0,28125 à 0,8375, notoriété 0 à 0,85.
+
+### D7. Adresse : jamais fabriquée
+**Décision** : la colonne `address VARCHAR(500)` est remplacée par `address JSONB NULL` qui ne
+contient **que** les éléments présents :
+`{street, housenumber, postcode, city}`.
+- `street` : valeur de l'attribut E3 `street` (normalisée, avec sa provenance dans `enriched`) ;
+- `housenumber`, `postcode`, `city` : tags bruts `addr:*`, **non normalisés** (E3 ne les traite
+  pas ; aucune normalisation en E6) ;
+- élément absent : clé absente ; aucun élément : `NULL` ; aucune adresse « complète » n'est
+  composée en base. L'API composera un libellé en indiquant qu'il est partiel.
+
+Raisons du JSONB plutôt que quatre colonnes : aucun filtre prévu sur ces champs, structure
+partielle par nature, extension possible (`housename`, `suburb`) sans migration.
+
+**Décision** : `addr:housename` et `addr:suburb` (2 lieux chacun) ne sont **pas** intégrés à
+`address` en E6 ; ils restent disponibles, bruts, dans `tags` et dans `enriched`.
+
+### D8. Horaires au format hebdomadaire E4
+**Décision** :
+- `pois.opening_hours` : `record.weekly` d'E4 (`{mo: [{start, end, state}], …}`) pour un lieu
+  `osm_parsed`, `NULL` sinon ; `opening_hours_raw` : `record.raw` ; `hours_status` :
+  `record.hours_status` (le `CHECK` existant couvre les valeurs E4) ;
+- nouvelle colonne `assumed_opening_hours JSONB NULL` : `{raw, weekly, is_24_7}` d'E5.3, `NULL`
+  si `missing` ; elle n'est jamais copiée dans `opening_hours` (un horaire inconnu reste inconnu) ;
+- `categories.default_opening_hours` : même structure `{raw, weekly, is_24_7}` ; le commentaire
+  du modèle est corrigé. Aucun second format.
+
+**Sémantique** (fait) : le modèle `Category` décrit `default_opening_hours` comme les « valeurs
+par défaut appliquées aux lieux dont la donnée est absente » ; c'est exactement le rôle du repli
+d'E5.3 (horaires **supposés**, origine `assumed`, appliqués aux seuls lieux `unknown`, jamais
+présentés comme confirmés). La colonne contient la valeur `{raw, weekly, is_24_7}` ; l'origine
+`assumed` et la source `etl/config/categories.yaml` sont implicites pour toute la colonne, et
+l'API devra les afficher comme une hypothèse.
+
+**`fallback_hours()`** (fait, `etl/enrich/hours.py` et `tests/unit/test_enrich_hours.py`) :
+- entrées obligatoires : `categories: CategoriesConfig` et `reference: date` ; aucun lieu ;
+- pour chaque catégorie, `analyze(raw, reference=reference)` (module `app/domain/opening_hours`,
+  celui d'E4) sur `fallback_opening_hours.value` ; refus (`EnrichHoursError`, toutes les
+  catégories signalées ensemble) si la valeur n'est pas `parsed` sans correction, si la grille
+  n'est pas stable sur les semaines de référence (`weekly_variable`), si elle est toujours fermée
+  ou sans heure de fermeture ; résultat : `AssumedHours` (`raw`, `weekly` au format E4,
+  `is_24_7`, `basis`, `source`) ;
+- dépendance à la date : `analyze` évalue la règle sur 4 semaines à partir du premier lundi
+  suivant `reference` ; E5.3 passe `reference_date()` (le plus récent `osm_data_as_of` des lieux
+  E3). Une valeur sans sélecteur de date donne la même grille quelle que soit la date ; une
+  valeur saisonnière est refusée (test `Jun-Aug Mo-Su 09:00-18:00`) ;
+- tests existants : les 9 replis réels sont interprétés, format E4 identique à `analyze`, cas
+  24/7 (`square_viewpoint`), replis invalides refusés et signalés ensemble.
+
+**Vérifications sur les données réelles** (lecture seule) : `places_enriched.json` contient des
+horaires supposés pour **les 9 catégories** (de 1 lieu pour `religious_site` à 332 pour
+`restaurant`), une seule valeur distincte par catégorie ; `fallback_hours()` sur le
+`categories.yaml` actuel donne ces 9 valeurs à l'identique, pour les dates de référence
+2026-12-06, 2027-03-29 et 2027-07-01. Le catalogue seul ne suffit pas : il n'en contient que pour
+8 catégories (aucune pour `restaurant`).
+
+**Décision (validée) : approche hybride**, sans modifier E5.3 ni son code. Pour chaque catégorie
+de `categories.yaml`, dans cet ordre de priorité :
+1. **Option A, par défaut : valeurs publiées par E5.3.** Le chargeur regroupe par catégorie les
+   `values.assumed_opening_hours.value` (`status = present`) des lieux de `places_enriched.json`
+   (déjà lu pour D9, chaîne d'empreintes vérifiée). Conditions, sinon **refus du chargement** :
+   une seule valeur `{raw, weekly, is_24_7}` distincte pour la catégorie, et `raw` égal à
+   `fallback_opening_hours.value` de `categories.yaml`. Aucun calcul : ce sont les horaires
+   appliqués par E5.3.
+2. **Option B, uniquement en secours** : seulement pour une catégorie **sans aucune** valeur
+   publiée (aucun lieu `unknown` de cette catégorie dans la collecte), appel de
+   `fallback_hours()` d'E5.3 sous trois conditions :
+   - empreinte de `categories.yaml` vérifiée (`categories_sha256`, D9) ;
+   - date de référence **strictement identique** à celle d'E5.3 : `reference_date()`
+     (`etl/hours/service.py`) appliquée aux lieux de `places_enriched.json`. Vérifié sur la
+     collecte réelle : ces 823 lieux sont ceux de `clean/places.json` (mêmes `place_id`) et les
+     deux donnent 2026-12-06 ;
+   - résultat conforme au format E4 : `weekly` avec les 7 jours et des plages
+     `{start, end, state}`, `raw` égal à la valeur de `categories.yaml`.
+
+   Seule la valeur de la catégorie concernée est retenue ; les catégories traitées par A gardent
+   leur valeur publiée.
+3. **Échec du secours** : si `reference_date()` échoue (aucun `osm_data_as_of`), si
+   `fallback_hours()` lève `EnrichHoursError` (elle valide les replis de **toutes** les
+   catégories et les signale ensemble) ou si le résultat n'est pas conforme au format E4, le
+   chargement est **refusé** avec un message qui nomme la catégorie et la cause. Aucune valeur
+   n'est inventée et `default_opening_hours` n'est jamais mis à `NULL` en silence. Ces contrôles
+   ont lieu avant l'ouverture de la transaction : rien n'est écrit.
+
+Dans tous les cas, ces horaires restent des **hypothèses** (`assumed`) : ils ne sont jamais copiés
+dans `pois.opening_hours`, ni présentés comme des horaires confirmés ; l'API les signalera comme
+supposés. Sur la collecte réelle, l'option A couvre les 9 catégories ; l'option B n'est pas
+utilisée.
+
+### D9. Catégories depuis `categories.yaml`, empreinte vérifiée
+**Décision** : la table `categories` est remplie depuis `etl/config/categories.yaml` (`code`,
+`name_fr`, `name_en`, `icon`, `estimated_defaults.visit_duration_min` et `cost_mad`, horaires
+D8). Les longueurs maximales de la configuration (`name_*` 100, `icon` 50, `code` 50) sont celles
+des colonnes. Une catégorie du catalogue absente du fichier est une erreur ; une catégorie en base
+absente du fichier n'est pas supprimée.
+
+**`categories_sha256`** (vérifié) : l'empreinte **existe** dans `places_enriched.json.inputs`, pas
+dans `catalogue.json`. Le chargeur :
+1. lit `catalogue.json` (source des lieux) ;
+2. vérifie la chaîne : SHA-256 de `catalogue.json` = `selection_report.inputs.catalogue_sha256`,
+   SHA-256 de `places_enriched.json` = `catalogue.inputs.enriched_sha256` ;
+3. lit l'en-tête de `places_enriched.json` pour obtenir `categories_sha256` et le compare à
+   l'empreinte du `categories.yaml` lu ; différent → refus (le fichier a changé depuis E5).
+
+`places_enriched.json` n'est lu que pour ces contrôles, jamais comme source de lieux : la règle de
+l'ADR 006 (« `catalogue.json`, seule entrée d'E6 ») reste vraie pour les données. Coût : lecture
+d'environ 10 Mo à chaque chargement.
+
+**Décision distincte, non retenue pour E6** : ajouter `categories_sha256` à `catalogue.json`. Cela
+modifierait le contrat E5.7 (en-tête, empreintes de toute la chaîne, tests, ADR 006) pour éviter
+une lecture : non justifié aujourd'hui.
+
+### D10. Endpoints API reportés à B1
+**Décision** : E6 ne crée aucun endpoint. Aucune dépendance technique ne l'impose : `get_db` et
+la session synchrone suffisent à B1. B1 traitera `GET /api/v1/categories`, `GET /api/v1/pois`
+(catégorie, proximité, emprise, pagination) et `GET /api/v1/pois/{id}`, avec les origines (D6 de
+l'ADR 006) et l'attribution ODbL. L'application mobile (6 catégories sur 9) sera alignée à ce
+moment.
+
+## 5. Modèle relationnel cible (migration n° 2)
+**`categories`** : inchangée, sauf la structure documentée de `default_opening_hours` (D8).
+
+**`pois`** : colonnes conservées et reprises.
+
+| Colonne | Type | Origine dans le catalogue | Contrainte |
+|---|---|---|---|
+| `id` | SERIAL PK | — | inchangée |
+| `place_id` (nouv.) | VARCHAR(40) | `place_id` | NOT NULL, unique ; CHECK D2 |
+| `source` | poi_source | `osm` | inchangée |
+| `osm_type`, `osm_id` | existants | déduits de `place_id` | `uq_pois_osm` |
+| `name` | VARCHAR(255) | `name.display` | |
+| `name_fr` | VARCHAR(255) | `name.variants["name:fr"]` | NULL si absente |
+| `name_ar` | VARCHAR(255) | `name.variants["name:ar"]`, sinon `["name(ar)"]` | NULL si absente |
+| `category_id` | FK | `category` → `categories.code` | RESTRICT |
+| `description_text` | TEXT | `attributes.description.value` (11 lieux) | NULL si `missing` |
+| `tags` | JSONB | `tags` | |
+| `geom` | geography(Point, 4326) | `ST_SetSRID(ST_MakePoint(lon, lat), 4326)` | index GiST |
+| `coord_precision` (nouv.) | VARCHAR(20) enum | `coordinates.precision` | `exact`, `approx_center` |
+| `address` (modifiée) | JSONB | D7 | NULL |
+| `opening_hours_raw`, `opening_hours`, `hours_status` | existants | D8 | |
+| `assumed_opening_hours` (nouv.) | JSONB | D8 | NULL |
+| `estimated_cost_mad` | NUMERIC(8,2) | `values.cost_mad.value` | NULL si `missing` |
+| `cost_origin` (nouv.) | VARCHAR(20) enum | `values.cost_mad.origin` | `osm`, `estimated`, `assumed`, `manual` ; NULL ⇔ coût NULL |
+| `visit_duration_min` | INTEGER | `values.visit_duration_min.value` | NULL si `missing` |
+| `duration_origin` (nouv.) | VARCHAR(20) enum | `values.visit_duration_min.origin` | idem |
+| `data_quality` (modifiée) | NUMERIC(7,6) | `scores.quality` | 0 à 1 |
+| `rank_score` (nouv.) | NUMERIC(7,6) | `scores.rank_score` | 0 à 1 |
+| `osm_notoriety_proxy` (nouv.) | NUMERIC(7,6) | `scores.osm_notoriety_proxy.score` | 0 à 1 |
+| `tourism_relevance` (nouv.) | VARCHAR(20) enum | `tourism_relevance.value` | 4 valeurs E5.4 |
+| `rank`, `rank_in_category` (nouv.) | INTEGER NULL | `selection` (aussi dans `enriched`) | > 0 ; CHECK de sélection (ci-dessous) |
+| `phase` (nouv.) | VARCHAR(20) enum NULL | `selection.phase` | `minimum`, `target`, `fill` ; CHECK de sélection |
+| `enriched` (nouv.) | JSONB | enregistrement complet, `selection` compris (D3) | NOT NULL ; `selection` = colonnes pour un lieu actif |
+| `is_active` | existant | D4 | |
+| `catalogue_load_id` (nouv.) | FK `catalogue_loads.id` | chargement en cours (D4, étape 5) ; inchangé à la désactivation | RESTRICT |
+| `popularity_score`, `embedding`, `curation_status` | existants | non alimentés (D5 ; embeddings plus tard ; `auto` par défaut) | inchangés |
+
+**CHECK de sélection** (`ck_pois_selection_state`) : les trois colonnes sont renseignées
+ensemble pour un lieu actif, et toutes à `NULL` pour un lieu désactivé :
+`(is_active AND rank IS NOT NULL AND rank_in_category IS NOT NULL AND phase IS NOT NULL)
+OR (NOT is_active AND rank IS NULL AND rank_in_category IS NULL AND phase IS NULL)`.
+Conséquence : un futur lieu `manual` actif hors sélection (D2, génération reportée) exigera de
+revoir cette contrainte.
+
+Index ajoutés : unique `place_id` ; unique partiel `rank WHERE is_active` ; `(category_id,
+is_active)`. Conservés : GiST `geom`, GIN trigram `name`, `category_id`. Aucun index sur
+`enriched` tant qu'aucune requête ne le justifie.
+
+**`catalogue_loads`** (nouvelle) : `id` SERIAL PK ; `run_id VARCHAR(16)` ;
+`catalogue_sha256`, `enriched_sha256`, `curation_sha256`, `categories_sha256` en `CHAR(64)` NOT
+NULL ; `decisions_sha256 CHAR(64)` NULL (fichier de décisions absent, contrat E5.7) ;
+`places_count INTEGER NOT NULL` ; `inserted`, `updated`, `reactivated`, `deactivated` en
+`INTEGER NOT NULL DEFAULT 0` (à 0 à l'insertion, étape 4 de D4, renseignés à l'étape 7) ;
+`loaded_at TIMESTAMPTZ DEFAULT now()`. `categories_sha256` est retenue car sa provenance est
+établie (D9). Pas d'unicité sur `catalogue_sha256` : un catalogue antérieur peut être rechargé
+(D4) ; l'idempotence se juge sur le dernier chargement. Seuls les chargements réussis y figurent
+(même transaction).
+
+Toutes les énumérations suivent ADR 004 (`str_enum`, VARCHAR + CHECK). La descente de la
+migration supprime les colonnes ajoutées et `catalogue_loads` : les données chargées sont perdues
+(rechargeables depuis le catalogue).
+
+## 6. Stratégie de chargement
+1. Résolution de la collecte : `--run RUN_ID|latest`. **Décision** : `latest` désigne la plus
+   récente collecte disposant d'une publication `enriched/` complète (les trois fichiers
+   présents), et non la plus récente collecte E3 ; une collecte plus récente sans publication
+   complète est ignorée.
+2. Refus si `.enriched.staging/` ou `.enriched.previous/` existe (publication E5.7 interrompue) :
+   le chargeur ne fait pas la reprise d'E5.7 ; il demande de relancer `etl enrich`.
+3. Lecture et contrôles, **avant toute connexion en écriture** :
+   - `format_version == 1` dans les trois fichiers ;
+   - chaîne d'empreintes et `categories_sha256` (D9) ;
+   - cohérence des `run_id` : le même dans `catalogue.json`, `places_enriched.json` et
+     `selection_report.json`, égal au nom du dossier de la collecte ;
+   - compteurs annoncés, lorsqu'ils sont disponibles (tous le sont dans le contrat E5.7
+     actuel) : `catalogue.count` = nombre de lieux du catalogue = `selection_report.totals.selected` ;
+     `places_enriched.count` = nombre de ses lieux = `selection_report.totals.input` ; pour chaque
+     catégorie, `selection_report.by_category[].selected` = nombre de lieux du catalogue de cette
+     catégorie. Un compteur absent n'est pas un refus ; un compteur présent et différent l'est ;
+   - `place_id` uniques et au bon format, rangs 1 à n uniques, catégories connues, coordonnées
+     dans les plages valides, champs obligatoires présents.
+4. Conversion pure en lignes (`mapping.py`), déterministe.
+5. Transaction D4 ; résumé (insérés, mis à jour, réactivés, désactivés, « déjà chargé »).
+
+Une interruption pendant l'étape 5 n'a aucun effet (rollback). Un chargement ne touche ni
+`itineraries` ni `itinerary_stops`.
+
+## 7. Architecture logicielle
+```
+backend/etl/load/
+├── reader.py    lecture des trois fichiers, chaîne d'empreintes, validation du contrat
+├── mapping.py   enregistrement du catalogue -> valeurs de colonnes (pur, sans base)
+├── service.py   run_load(config, *, run="latest", processed_dir=None, database_url=None)
+│                transaction, verrou, upsert, désactivation, catalogue_loads
+└── command.py   add_load_arguments, run_load_command ; codes 0, 1, 2
+```
+Commande : `python -m etl load [--run RUN_ID|latest] [--config-dir DOSSIER]`, enregistrée dans
+`etl/cli.py`. Le chargeur réutilise `app.models` (une seule définition du schéma, sous Alembic) et
+`app.core.database.build_engine` avec `Settings.database_url`, comme `etl/hours` réutilise déjà
+`app/domain`. Il ne recalcule rien ; seule exception, encadrée : le secours de D8 (option B)
+pour une catégorie sans horaires supposés publiés.
+
+## 8. Stratégie de tests
+Les tests n'utilisent jamais `backend/data/` (ignoré par Git) : catalogues de test générés par
+un utilitaire qui écrit trois fichiers cohérents (empreintes chaînées).
+
+- **Unitaires** (`tests/unit/test_load_reader.py`, `test_load_mapping.py`) : `format_version`,
+  chaîne d'empreintes, `categories_sha256`, `run_id` différent entre les trois fichiers ou du
+  dossier, compteurs annoncés incohérents (`count`, `totals`, `by_category`), `place_id` dupliqué
+  ou mal formé, catégorie inconnue, publication interrompue ; conversion d'un lieu (noms,
+  `osm_type`/`osm_id`, adresse partielle, valeurs `missing`, origines, horaires
+  `osm_parsed`/`unknown`) ; `enriched` égal à l'enregistrement source complet, `selection`
+  compris ; `rank`, `rank_in_category` et `phase` égaux à `enriched.selection` ; horaires par
+  défaut des catégories (D8) : valeurs publiées reprises (option A), plusieurs valeurs distinctes
+  refusées, `raw` différent de `categories.yaml` refusé, catégorie sans valeur publiée servie par
+  `fallback_hours()` avec la date de référence d'E5.3 (option B), échec du secours (repli invalide,
+  date introuvable) refusé sans écriture.
+- **Intégration** (`tests/integration/`, base `tourisme_test`) : migration montante et descendante
+  et synchronisation modèles/migrations (tests existants étendus) ; contraintes nouvelles ;
+  chargement complet et comptes par catégorie ; coordonnées relues (`ST_X`, `ST_Y`) égales au
+  JSON ; idempotence (second chargement : aucune écriture) ; rollback après panne simulée au milieu,
+  y compris l'annulation de la ligne `catalogue_loads` ; `catalogue_load_id` des lieux chargés égal
+  au nouveau chargement, ancien `catalogue_load_id` conservé pour les lieux désactivés ; compteurs
+  de `catalogue_loads` exacts ; CHECK de sélection (actif sans rang refusé, inactif avec rang
+  refusé) ;
+  désactivation puis réactivation, avec conservation du même `id` SQL ; lieu référencé par un
+  itinéraire conservé et désactivé, `enriched` gardant sa dernière `selection` ; rechargement
+  d'un catalogue antérieur (nouvelle ligne `catalogue_loads`, lieux réactivés avec leurs `id`) ;
+  répétition sans modification : aucune nouvelle ligne dans `catalogue_loads` ; deux chargements
+  concurrents du même catalogue (deux connexions) : un seul chargement, l'autre « déjà chargé »,
+  une seule ligne `catalogue_loads`, aucun doublon dans `pois` ; `ST_DWithin` et filtre par
+  catégorie avec les index.
+- **CLI** (`tests/unit/test_etl_cli_load.py` ou intégration) : aide, succès, erreurs, codes de
+  sortie, sortie d'erreur sans trace.
+- **Manuel (E6.5)** : chargement réel, 170 lieux actifs, comptes par catégorie égaux au
+  rapport, second chargement « déjà chargé ».
+
+## 9. Découpage E6
+| # | Objectif | Fichiers | Dépend de | Critères d'acceptation |
+|---|---|---|---|---|
+| E6.0 | Cet ADR, décisions validées | `docs/adr/007-chargement-catalogue-postgis.md` | — | D1 à D10 décidées (D8 : approche hybride) ; aucun point ouvert ; tranchés : préfixe `manual:` réservé, pas de `--force`, `popularity_score` conservée non alimentée, `housename`/`suburb` hors `address`, définition de `latest`, compteurs sans double comptage ; reportés : définition des conventions d'identification des lieux manuels (saisie manuelle ; `manual:` réservé, non obligatoire), usage ou suppression de `popularity_score` (B1 ou source réelle), endpoints (B1, D10) |
+| E6.1 | Migration n° 2 et modèles | `alembic/versions/…`, `app/models/poi.py`, `category.py`, `enums.py`, nouveau `catalogue_load.py`, `tests/integration/test_migrations.py`, `test_models.py` | E6.0 | Montée/descente propres ; modèles synchronisés ; contraintes testées ; tests existants verts |
+| E6.2 | Lecteur et conversion | `etl/load/reader.py`, `mapping.py`, utilitaire de catalogue de test, tests unitaires | E6.0 | Contrôles et conversion testés sans base |
+| E6.3 | Service transactionnel | `etl/load/service.py`, tests d'intégration | E6.1, E6.2 | Idempotence sans doublon dans `catalogue_loads`, rollback, désactivation/réactivation avec `id` conservés, catalogue antérieur, chargements concurrents, itinéraires préservés |
+| E6.4 | Commande `etl load` | `etl/load/command.py`, `etl/cli.py`, tests CLI | E6.3 | Codes 0/1/2, résumé, erreurs sur stderr |
+| E6.5 | Chargement réel et documentation | `docs/data-pipeline.md`, ADR 007 (statut) | E6.4 | 170 lieux actifs, second chargement sans écriture, requêtes spatiales vérifiées |
+
+Validation commune : `pytest -q`, `ruff check .`, `ruff format --check .` dans le conteneur `api`.
+
+## 10. Risques et compromis
+- **Double représentation** (colonnes + `enriched`) : divergence possible si une écriture hors
+  chargeur modifie l'une sans l'autre. Le chargeur est le seul écrivain en E6.
+- **`data_quality` change de type** : sans risque aujourd'hui (table vide) ; à faire avant tout
+  chargement.
+- **`address` change de type** : idem.
+- **Lecture de `places_enriched.json`** (10 Mo) à chaque chargement pour D9.
+- **Horaires des catégories** (D8) : l'option A dépend de la présence d'un lieu `unknown` par
+  catégorie ; le secours B réutilise une fonction d'E5.3 et dépend de sa date de référence ; un
+  échec refuse le chargement plutôt que de laisser une catégorie sans horaires.
+- **Base de développement** : E6.5 est la première écriture du projet dans `tourisme`.
+- **Base de test** : vidée à chaque session (`downgrade base`), ce qui teste la descente à chaque
+  exécution.
+
+## 11. Conséquences
+**Positives** : catalogue interrogeable (spatial, catégorie, rang) sans perte ; identifiants
+stables pour les itinéraires ; traçabilité jusqu'à la publication E5.7 et à la configuration ;
+réexécution sûre.
+
+**Négatives** : `pois` gagne une quinzaine de colonnes ; deux colonnes changent de type ;
+`popularity_score` reste inutilisée ; le chargeur dépend de `app.models` et de la base ; environ
+1,3 Mo de JSONB en base (négligeable).
+
+## 12. Références
+- ADR 001 : embeddings en `REAL[]` (colonne `embedding` inchangée).
+- ADR 004 : Docker, SQLAlchemy synchrone, énumérations VARCHAR + CHECK, base `tourisme_test`.
+- ADR 005 : interprétation des horaires (format hebdomadaire E4).
+- ADR 006 : enrichissement, sélection, contrat de sortie E5.7 ; cet ADR précise ses annonces
+  pour E6 : `popularity_source = osm_notoriety_proxy` devient la colonne `osm_notoriety_proxy`
+  (D5) ; `source_ref` est le `place_id` (D2) ; la provenance est conservée dans `enriched` et
+  par les colonnes `cost_origin`/`duration_origin` (D3) ; `Category.default_opening_hours` passe au
+  format E4 (D8).
