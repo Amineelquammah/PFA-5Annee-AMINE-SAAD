@@ -153,18 +153,44 @@ Lieux visés : Koutoubia (`religious_site`), Ben Youssef (`monument`), El Badi (
 Ménara (`garden_park`). E5.0 à E5.6 n'en dépendent pas.
 
 ### D4. Doublons entre catégories, cas ambigus et décisions humaines
-1. **Un seul membre par groupe ambigu** entre dans le catalogue : celui qui a le meilleur
-   `rank_score`, sauf décision `keep_separate`. Rien n'est supprimé ni fusionné dans les données.
-2. **Décisions humaines** dans `etl/config/catalogue_decisions.yaml`, chacune avec un motif
-   (`reason`) obligatoire :
-   - `same_place` (`keep`, `drop[]`) : plusieurs objets OSM pour un même lieu ;
-   - `exclude` : lieu écarté du catalogue ; ne modifie pas `tourism_relevance` (voir D1) ;
-   - `keep_separate` : lieux distincts malgré leur ressemblance.
-3. Les décisions humaines priment sur la règle automatique. Une décision qui cite un lieu absent
-   est signalée (`decisions.unmatched`) et n'est pas appliquée.
-4. Première décision : Jemaa el-Fna `same_place`, `keep = osm:way/1205420793` (la place),
+1. **Décisions humaines** dans `etl/config/catalogue_decisions.yaml` (E5.5), distinct de
+   `review_decisions.yaml` (E3, fusions de doublons). Chaque décision a un motif `reason`
+   obligatoire et non vide ; les identifiants sont des `place_id` (`osm:node/ID`, `osm:way/ID`,
+   `osm:relation/ID`) :
+   - `same_place` (`keep`, `drop[]`) : plusieurs objets OSM pour un même lieu ; `keep` est
+     conservé, chaque lieu de `drop` est exclu par décision ;
+   - `exclude` (`place_id`) : lieu écarté du catalogue ; ne modifie pas `tourism_relevance` (voir D1) ;
+   - `keep_separate` (`members[]`, au moins 2) : lieux distincts malgré leur ressemblance ; les
+     groupes ambigus qui les relient sont résolus et ne les relient plus.
+2. **Validation du fichier.** Fichier absent : aucune décision. YAML invalide, champ inconnu,
+   motif vide, identifiant mal formé ou contradiction : erreur bloquante. Sont des contradictions :
+   un lieu écarté par deux décisions, un lieu à la fois `keep` et écarté, deux lieux déclarés à la
+   fois `same_place` et `keep_separate`, une décision `keep_separate` en double. Le fichier est lu
+   par un chargeur dédié (`etl/enrich/decisions.py`), pas par `load_etl_config()` : les commandes
+   E2 à E4 n'en dépendent pas.
+3. **Application.** Une décision dont **au moins un lieu** est absent de la collecte n'est **pas
+   appliquée du tout** : elle figure dans `decisions.unmatched`, avec un avertissement. Les
+   décisions humaines explicites priment sur toute résolution automatique. Pour la traçabilité,
+   chaque décision garde son action, ses identifiants, son motif, sa position dans le fichier et
+   son statut (`applied` ou `unmatched`) ; aucun auteur ni aucune date n'est ajouté s'ils ne
+   figurent pas dans le fichier. Un lieu exclu par décision garde ses données, ses scores et sa
+   pertinence touristique.
+4. **Groupes ambigus non résolus.** Les groupes d'E3 qu'aucune décision ne résout sont réunis en
+   **composantes connexes** : des groupes qui partagent un lieu forment une seule composante
+   (Azalai : trois groupes deux à deux, une composante de 3 lieux ; Falafil : chaîne de deux
+   groupes, une composante de 3 lieux). E5.5 ne fusionne, ne supprime et n'écarte aucun lieu : les
+   composantes sont transmises à E5.6, avec les paires déclarées distinctes (`separated`) qui
+   restent dans une composante par un autre lien.
+5. **Représentant d'une composante (E5.6).** Un seul lieu par composante entre dans le catalogue :
+   le candidat de meilleur `rank_score`, égalités départagées par `place_id`. Ce choix est fait
+   **avant** l'application des quotas de catégories ; les autres membres sont bloqués
+   (`ambiguous_blocked`). Exception : des lieux qu'une décision `keep_separate` déclare distincts
+   peuvent être retenus ensemble.
+6. Première décision : Jemaa el-Fna `same_place`, `keep = osm:way/1205420793` (la place),
    `drop = [osm:node/3733264423, osm:relation/7487205]`. Le musée Jemaa el-Fna
-   (`way/476368906`) est un lieu distinct et reste candidat.
+   (`way/476368906`) est un lieu distinct et reste candidat. Sur la collecte actuelle, la
+   décision est appliquée en entier : 2 lieux exclus par décision (1 monument, 1 souk_craft), le
+   groupe ambigu node/way résolu, 18 groupes non résolus en 15 composantes, **818 candidats**.
 
 ### D5. Sélection et diversité
 **Paramètres** (`curation.yaml`, modifié en E5.4 et E5.6) :
@@ -203,7 +229,7 @@ maximale (restaurant : 50 ≤ 51) ; `min_total` ≤ `target_total` ≤ `max_tota
 2. le total est inférieur à `target_total` (et donc à `max_total`) ;
 3. s'il s'agit d'un restaurant ou d'un café, ce groupe compte moins de
    `floor(0,40 × target_total)` lieux (68) ;
-4. aucun autre membre de son groupe ambigu n'est déjà sélectionné.
+4. il est le représentant de sa composante ambiguë (D4.5), ou n'appartient à aucune composante.
 
 **Trois phases**, chacune ajoutant à chaque fois le meilleur candidat admissible toutes catégories
 confondues (tri par `rank_score` décroissant, puis par `place_id`) : (1) jusqu'au minimum de
@@ -287,8 +313,9 @@ d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octet
              quality, osm_notoriety_proxy: {score, signals}, rank_score},
     eligibility: {eligible, reasons[]},
     tourism_relevance: {value: "primary" | "secondary" | "service" | "not_relevant", signals[]},
-    ambiguity: {group_ids[], resolution},
-    decisions[], warnings[], provenance } ] }
+    ambiguity: {group_ids[], component_id, resolution: "none" | "resolved_by_decision" | "unresolved"},
+    decisions: [ {decision_index, action, role: "keep" | "drop" | "exclude" | "keep_separate", reason} ],
+    excluded_by_decision, warnings[], provenance } ] }
 ```
 
 **`catalogue.json`** : les lieux sélectionnés, seule entrée d'E6.
@@ -313,7 +340,7 @@ d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octet
   unmet_targets: [ {category, target, selected, reason} ],
   alerts: ["below_min_total", …],
   exclusions: {ineligible: [ {place_id, reasons} ], by_decision: [ … ], not_relevant: [ … ],
-               ambiguous_blocked: [ {place_id, group, kept} ], removed_by_food_cap: [ … ]},
+               ambiguous_blocked: [ {place_id, component_id, kept} ], removed_by_food_cap: [ … ]},
   review_list: [ {place_id, category, name, reason: "secondary_relevance"} ],
   decisions: {applied: [ … ], unmatched: [ … ]},
   distributions: {quality, rank_score, osm_notoriety_proxy, hours_status, cost_origin, duration_origin},
@@ -321,6 +348,12 @@ d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octet
 ```
 
 `by_category` liste toujours les 9 catégories, même avec 0 lieu sélectionné.
+
+Les compteurs `ineligible`, `not_relevant` et `excluded_by_decision` sont **distincts et peuvent se
+chevaucher** : un lieu peut être à la fois non éligible, `not_relevant` et exclu par décision.
+`candidates` est compté lieu par lieu (éligible, pertinent et non exclu), jamais en soustrayant
+les exclusions. `decisions.applied` et `decisions.unmatched` reprennent la trace de chaque
+décision : `{index, action, place_ids, reason, status, missing}`.
 
 ## Résultats de simulation
 Simulation en mémoire, sans écriture, sur la collecte `20261206T121825Z`, avec exactement les
@@ -360,7 +393,8 @@ alphabet latin (`osm:node/6475678439`, `osm:way/1223984851`) sont éligibles.
   remonte dans le classement). Plus grande catégorie : 45 (limite 51).
 - Pertinence des lieux sélectionnés : 62 `primary`, 40 `secondary` (liste de revue), 68 `service`.
 - Horaires des lieux sélectionnés : 86 `osm_parsed`, 84 `unknown`.
-- 5 lieux écartés parce qu'un autre membre de leur groupe ambigu est sélectionné.
+- 5 lieux écartés parce qu'un autre membre de leur groupe ambigu est sélectionné (simulation par
+  groupe ; E5.6 recalcule ce chiffre par composante, D4.5).
 - Jemaa el-Fna apparaît une seule fois (place `way/1205420793`), avec le musée Jemaa el-Fna.
 - Contrôles vérifiés : minimums réalisables atteints, maximums et part de 30 % respectés,
   plafond alimentaire respecté, au plus un membre par groupe ambigu, tous les lieux sélectionnés
@@ -436,7 +470,8 @@ signale religious_site (1/3), hammam_spa (0/3), garden_park (4/5) et souk_craft 
 7. `eligible` et `tourism_relevance` sont deux champs distincts, calculés selon D1 ; une décision
    humaine ne modifie pas `tourism_relevance` (l'exclusion est enregistrée à part en E5.5).
 8. Sélection : total ≤ 300 et ≤ objectif ; maximums et part de 30 % respectés ; restauration
-   ≤ 40 % du total final ; uniquement des candidats ; au plus un membre par groupe ambigu.
+   ≤ 40 % du total final ; uniquement des candidats ; au plus un membre par composante ambiguë,
+   sauf lieux déclarés distincts par `keep_separate`.
 9. L'objectif n'est jamais forcé : un total inférieur donne `target_reached = false` ; chaque
    minimum impossible figure dans `impossible_quotas` (religious_site sur la collecte actuelle) ;
    sous 100 lieux, l'alerte `below_min_total` est levée.
@@ -460,7 +495,7 @@ Branche `feature/s3-e5-enrichissement-selection`, un commit local par sous-étap
 | E5.2 | Coût et durée avec provenance (D6) | `etl/enrich/values.py`, `tests/unit/test_enrich_values.py` | — |
 | E5.3 | Horaires supposés au format E4, séparés des horaires réels | `etl/enrich/hours.py`, `tests/unit/test_enrich_hours.py` | — |
 | E5.4 | Fiabilité, complétude, qualité, `osm_notoriety_proxy`, `tourism_relevance` | `etl/enrich/scoring.py`, `etl/enrich/relevance.py`, `tests/unit/test_enrich_scoring.py`, `tests/unit/test_enrich_relevance.py` | `etl/config/curation.yaml` (pondérations), `etl/settings.py`, `etl/cli.py` (résumé `config`), `tests/unit/test_etl_settings.py`, `tests/unit/test_etl_cli.py`, `docs/data-pipeline.md` (nom des pondérations), `docs/adr/006-enrichissement-selection.md` (statut et précisions) |
-| E5.5 | Décisions humaines et groupes ambigus | `etl/config/catalogue_decisions.yaml`, `etl/enrich/decisions.py`, `tests/unit/test_enrich_decisions.py` | `etl/settings.py`, `tests/unit/test_etl_settings.py` |
+| E5.5 | Décisions humaines et groupes ambigus | `etl/config/catalogue_decisions.yaml`, `etl/enrich/decisions.py`, `tests/unit/test_enrich_decisions.py` | `docs/adr/006-enrichissement-selection.md` (D4 précisée) ; `etl/settings.py` inchangé (chargeur dédié) |
 | E5.6 | Sélection (règle d'admission, phases, contrôle final, objectif non contraignant) | `etl/enrich/selection.py`, `tests/unit/test_enrich_selection.py` | `etl/config/curation.yaml` (objectif, quotas, `group_caps`), `etl/settings.py`, `tests/unit/test_etl_settings.py` |
 | E5.7 | Commande `enrich`, écriture des trois fichiers, documentation | `etl/enrich/service.py`, `etl/enrich/command.py`, `tests/unit/test_enrich_service.py`, `tests/unit/test_etl_cli_enrich.py` | `etl/cli.py`, `docs/data-pipeline.md` |
 
