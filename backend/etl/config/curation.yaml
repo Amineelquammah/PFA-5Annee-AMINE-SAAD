@@ -1,15 +1,24 @@
-# Règles de sélection du catalogue (appliquées à l'étape d'enrichissement / sélection).
+# Règles de sélection du catalogue (étape E5.6, docs/adr/006, D4 et D5).
 #
 # Principe : la QUALITÉ et la DIVERSITÉ priment sur le respect strict des objectifs.
 #   - min_quality est un seuil STRICT : un lieu en dessous n'est jamais retenu,
 #     même si sa catégorie n'atteint pas son minimum (le manque est signalé dans le rapport).
+#   - catalogue.min_total est un seuil d'ALERTE ; target_total est le PLAFOND effectif de la
+#     sélection, jamais forcé à la hausse ; max_total est une borne de VALIDATION de la
+#     configuration (target_total <= max_total), sans effet direct sur la sélection.
+#   - phases de sélection : minimums, puis objectifs, puis complément (fill) jusqu'aux maximums
+#     des catégories, toujours dans la limite de target_total.
 #   - per_category.min / target sont des OBJECTIFS indicatifs.
-#   - per_category.max et max_share_per_category sont des PLAFONDS pour garantir la diversité.
+#   - per_category.max, max_share_per_category et group_caps sont des PLAFONDS (diversité) ;
+#     un plafond de groupe n'est jamais une cible.
+# Cohérence vérifiée au chargement : somme des minimums <= min_total, somme des objectifs
+# <= target_total, chaque max <= floor(max_share_per_category × target_total), objectifs du
+# groupe food <= floor(group_caps.food.max_share × target_total).
 version: 1
 
 catalogue:
   min_total: 100
-  target_total: 220
+  target_total: 170
   max_total: 300
 
 # Qualité = 0,5 × fiabilité + 0,5 × complétude (docs/adr/006, D1). Seuil d'éligibilité strict.
@@ -23,14 +32,18 @@ ranking:
   osm_notoriety_proxy: 0.25
 
 diversity:
-  max_share_per_category: 0.30
+  max_share_per_category: 0.30      # floor(0,30 × 170) = 51 lieux par catégorie au plus
+  group_caps:
+    food:                           # restaurants et cafés réunis : au plus floor(0,40 × 170) = 68
+      categories: [restaurant, cafe]
+      max_share: 0.40
   per_category:
-    museum:           {min: 8,  target: 20, max: 35}
-    religious_site:   {min: 3,  target: 10, max: 15}
-    hammam_spa:       {min: 3,  target: 10, max: 20}
-    monument:         {min: 15, target: 40, max: 60}
-    garden_park:      {min: 5,  target: 15, max: 25}
-    square_viewpoint: {min: 5,  target: 15, max: 25}
-    souk_craft:       {min: 8,  target: 25, max: 40}
-    restaurant:       {min: 20, target: 55, max: 80}
-    cafe:             {min: 10, target: 30, max: 45}
+    museum:           {min: 8,  target: 18, max: 28}
+    religious_site:   {min: 3,  target: 3,  max: 10}
+    hammam_spa:       {min: 3,  target: 8,  max: 10}
+    monument:         {min: 15, target: 25, max: 33}
+    garden_park:      {min: 5,  target: 12, max: 18}
+    square_viewpoint: {min: 5,  target: 8,  max: 10}
+    souk_craft:       {min: 8,  target: 18, max: 25}
+    restaurant:       {min: 20, target: 42, max: 50}
+    cafe:             {min: 10, target: 23, max: 30}

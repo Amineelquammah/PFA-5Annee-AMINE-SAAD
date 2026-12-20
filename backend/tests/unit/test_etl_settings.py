@@ -188,6 +188,32 @@ def test_scoring_parameters_are_exact_decimals(config: EtlConfig) -> None:
     assert curation.ranking.quality + curation.ranking.osm_notoriety_proxy == 1
 
 
+def test_selection_parameters_follow_adr_006(config: EtlConfig) -> None:
+    curation = config.curation
+    assert (curation.catalogue.min_total, curation.catalogue.target_total) == (100, 170)
+    assert curation.catalogue.max_total == 300
+    assert curation.diversity.max_share_per_category == Decimal("0.30")
+    assert curation.category_share_cap == 51  # floor(0,30 × 170)
+    food = curation.diversity.group_caps.food
+    assert food.categories == ("cafe", "restaurant")
+    assert food.max_share == Decimal("0.40")
+    assert curation.food_cap == 68  # floor(0,40 × 170)
+    targets = curation.diversity.per_category
+    assert {code: (t.min, t.target, t.max) for code, t in targets.items()} == {
+        "museum": (8, 18, 28),
+        "religious_site": (3, 3, 10),
+        "hammam_spa": (3, 8, 10),
+        "monument": (15, 25, 33),
+        "garden_park": (5, 12, 18),
+        "square_viewpoint": (5, 8, 10),
+        "souk_craft": (8, 18, 25),
+        "restaurant": (20, 42, 50),
+        "cafe": (10, 23, 30),
+    }
+    assert sum(t.min for t in targets.values()) == 77
+    assert sum(t.target for t in targets.values()) == 157
+
+
 @pytest.mark.parametrize(("quality", "notoriety"), [(0.7, 0.3), (1, 0), (0.8, 0.2), (0.9, 0.1)])
 def test_valid_ranking_weights_are_accepted_exactly(
     make_config_dir: Callable[[Mutator | None], Path], quality: float, notoriety: float
@@ -396,11 +422,82 @@ INVALID_CASES = [
         "per_category",
     ),
     (
-        # Somme des minimums : 77 - 20 + 250 = 307 > max_total (300).
+        # Somme des minimums : 77 - 20 + 250 = 307 > min_total (100).
         "somme-des-minimums",
         _set("curation.diversity.per_category.restaurant", {"min": 250, "target": 250, "max": 250}),
         "curation.yaml",
         "minimums",
+    ),
+    (
+        # 77 minimums > 70 : la somme des minimums doit tenir dans min_total, pas seulement
+        # dans max_total (docs/adr/006, D5).
+        "somme-des-minimums>min_total",
+        _set("curation.catalogue.min_total", 70),
+        "curation.yaml",
+        "catalogue.min_total (70)",
+    ),
+    (
+        # Objectifs : 157 > 150.
+        "somme-des-objectifs",
+        _set("curation.catalogue.target_total", 150),
+        "curation.yaml",
+        "somme des objectifs",
+    ),
+    (
+        # floor(0,25 × 170) = 42 < 50 (restaurant).
+        "maximum>part-maximale",
+        _set("curation.diversity.max_share_per_category", 0.25),
+        "curation.yaml",
+        "part maximale par catégorie (42 lieux) : ['restaurant']",
+    ),
+    (
+        # floor(0,35 × 170) = 59 < 42 + 23 = 65.
+        "objectifs-food>plafond",
+        _set("curation.diversity.group_caps.food.max_share", 0.35),
+        "curation.yaml",
+        "objectifs de group_caps.food (65) dépasse son plafond (59 lieux)",
+    ),
+    (
+        "food-catégorie-absente",
+        _set("curation.diversity.group_caps.food.categories", ["restaurant", "casino"]),
+        "curation.yaml",
+        "absentes de per_category : ['casino']",
+    ),
+    (
+        "food-catégorie-en-double",
+        _set("curation.diversity.group_caps.food.categories", ["cafe", "cafe"]),
+        "curation.yaml",
+        "en double",
+    ),
+    (
+        "food-sans-catégorie",
+        _set("curation.diversity.group_caps.food.categories", []),
+        "curation.yaml",
+        "categories",
+    ),
+    (
+        "food-part-nulle",
+        _set("curation.diversity.group_caps.food.max_share", 0),
+        "curation.yaml",
+        "max_share",
+    ),
+    (
+        "group_caps-absent",
+        lambda data: data["curation"]["diversity"].pop("group_caps"),
+        "curation.yaml",
+        "group_caps",
+    ),
+    (
+        "groupe-inconnu",
+        _set("curation.diversity.group_caps.drinks", {"categories": ["cafe"], "max_share": 0.1}),
+        "curation.yaml",
+        "drinks",
+    ),
+    (
+        "part-plus-de-6-décimales",
+        _set("curation.diversity.max_share_per_category", 0.3000001),
+        "curation.yaml",
+        "max_share_per_category",
     ),
     # --- cohérence entre fichiers ---
     ("catégorie-sans-objectif", _remove_curation_target, "curation.yaml", "absentes"),
