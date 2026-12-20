@@ -34,3 +34,40 @@ class CurationStatus(StrEnum):
 class TransportMode(StrEnum):
     FOOT = "foot"
     CAR = "car"
+
+
+class CoordPrecision(StrEnum):
+    """Précision de la position d'un lieu (coordinates.precision d'E5).
+
+    exact         -> point OSM (node)
+    approx_center -> centre calculé d'un way ou d'une relation
+    """
+
+    EXACT = "exact"
+    APPROX_CENTER = "approx_center"
+
+
+class ValueOrigin(StrEnum):
+    """Origine d'une valeur pratique (coût, durée) : jamais une valeur sans provenance (ADR 006)."""
+
+    OSM = "osm"
+    ESTIMATED = "estimated"
+    ASSUMED = "assumed"
+    MANUAL = "manual"
+
+
+class TourismRelevance(StrEnum):
+    """Pertinence touristique calculée par E5.4."""
+
+    PRIMARY = "primary"
+    SECONDARY = "secondary"
+    SERVICE = "service"
+    NOT_RELEVANT = "not_relevant"
+
+
+class SelectionPhase(StrEnum):
+    """Phase de la sélection finale (E5.6) qui a retenu le lieu."""
+
+    MINIMUM = "minimum"
+    TARGET = "target"
+    FILL = "fill"
