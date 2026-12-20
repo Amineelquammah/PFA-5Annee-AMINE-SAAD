@@ -12,12 +12,15 @@ catalogue:
   target_total: 220
   max_total: 300
 
+# Qualité = 0,5 × fiabilité + 0,5 × complétude (docs/adr/006, D1). Seuil d'éligibilité strict.
 min_quality: 0.35
 
-# Score de classement : quality × poids + popularity × poids (la somme des poids doit valoir 1).
+# Score de classement (docs/adr/006, D2) : quality × poids + osm_notoriety_proxy × poids.
+# osm_notoriety_proxy est un indice indirect de notoriété issu d'OpenStreetMap (pas une
+# popularité réelle). La somme des poids doit valoir 1 et le poids de quality au moins 0,70.
 ranking:
-  quality: 0.6
-  popularity: 0.4
+  quality: 0.75
+  osm_notoriety_proxy: 0.25
 
 diversity:
   max_share_per_category: 0.30

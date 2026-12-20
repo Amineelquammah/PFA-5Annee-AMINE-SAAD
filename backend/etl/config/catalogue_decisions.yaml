@@ -1,0 +1,31 @@
+# Décisions humaines de curation du catalogue (étape E5.5, docs/adr/006, D4).
+# Distinct de review_decisions.yaml (E3), qui décide des fusions de doublons ; ici, rien n'est
+# fusionné ni supprimé dans les données : les lieux écartés restent dans places_enriched.json,
+# marqués « exclus par décision », avec leurs scores et leur pertinence touristique intacts.
+#
+#   - action: same_place       # plusieurs objets OSM pour un même lieu
+#     keep: osm:way/1
+#     drop: [osm:node/2, osm:relation/3]
+#     reason: "…"
+#   - action: exclude          # lieu écarté du catalogue
+#     place_id: osm:node/4
+#     reason: "…"
+#   - action: keep_separate    # lieux distincts malgré leur ressemblance
+#     members: [osm:node/5, osm:node/6]
+#     reason: "…"
+#
+# Règles :
+#   - identifiants au format place_id : osm:node/ID, osm:way/ID ou osm:relation/ID ;
+#   - motif (reason) obligatoire et non vide ; champs inconnus et contradictions refusés ;
+#   - fichier mal formé : erreur bloquante ; fichier absent : aucune décision ;
+#   - une décision qui cite un lieu absent de la collecte n'est pas appliquée du tout
+#     (« unmatched », avec un avertissement).
+version: 1
+decisions:
+  - action: same_place
+    keep: "osm:way/1205420793"
+    drop: ["osm:node/3733264423", "osm:relation/7487205"]
+    reason: >-
+      Jemaa el-Fna est collectée trois fois : comme monument (node/3733264423), comme place
+      (way/1205420793) et comme marché (relation/7487205). Un seul lieu est conservé : la place,
+      telle que tracée dans OSM.

@@ -39,6 +39,19 @@ def test_config_command_prints_summary(capsys: pytest.CaptureFixture[str]) -> No
         assert code in output
 
 
+def test_summary_names_the_osm_notoriety_proxy_never_popularity(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    main(["config"])
+    output = capsys.readouterr().out
+
+    assert "classement = 0.75 x qualité + 0.25 x osm_notoriety_proxy" in output
+    assert "qualité minimale 0.35" in output
+    assert "indice indirect de notoriété issu d'OpenStreetMap" in output
+    # « popularité » n'apparaît que pour dire que l'indice n'en est pas une.
+    assert output.count("popularit") == output.count("pas une popularité réelle") == 1
+
+
 def test_every_default_value_is_labelled_estimate_or_assumption(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
