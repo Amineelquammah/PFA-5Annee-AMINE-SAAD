@@ -175,6 +175,21 @@ La ligne `catalogue_loads` est créée **dans la même transaction** : toute err
 contrainte, interruption) annule la transaction, insertion de cette ligne comprise ; la base reste
 dans l'état du chargement précédent et `catalogue_loads` ne contient que des chargements réussis.
 
+**Unicité des rangs pendant le chargement** (amendement E6.1) : l'unicité de `rank` est une
+contrainte `UNIQUE (rank) DEFERRABLE INITIALLY DEFERRED` (`uq_pois_rank`, section 5), **vérifiée
+au COMMIT** (étape 8) et non à chaque ligne. Raison : PostgreSQL vérifie une unicité non différée
+immédiatement, ligne par ligne ; or l'étape 5 réécrit les rangs **avant** que l'étape 6 ne
+libère ceux des lieux désactivés, et deux lieux actifs peuvent échanger leurs rangs d'un
+catalogue à l'autre. Avec une unicité immédiate, ces états intermédiaires feraient échouer un
+chargement valide ; l'ordre des huit étapes est donc conservé tel quel. Un doublon de rang qui
+subsisterait au COMMIT fait échouer celui-ci : la transaction entière est annulée, ligne
+`catalogue_loads` comprise.
+
+L'UPSERT `INSERT … ON CONFLICT (place_id) DO UPDATE` reste compatible : son arbitre est
+l'unicité de `place_id` (`uq_pois_place_id`), qui reste une contrainte **non différée** (une
+contrainte différée ne peut pas servir d'arbitre à `ON CONFLICT`) ; `uq_pois_rank` n'est jamais
+utilisée comme arbitre.
+
 **Catalogue déjà chargé** : si `catalogue_sha256` est celui du **dernier** chargement réussi, le
 chargeur ne modifie rien, n'ajoute **aucune** ligne à `catalogue_loads` et le signale (« déjà
 chargé »). Le verrou étant pris avant ce contrôle, deux chargements simultanés du même catalogue
@@ -353,7 +368,7 @@ moment.
 | `description_text` | TEXT | `attributes.description.value` (11 lieux) | NULL si `missing` |
 | `tags` | JSONB | `tags` | |
 | `geom` | geography(Point, 4326) | `ST_SetSRID(ST_MakePoint(lon, lat), 4326)` | index GiST |
-| `coord_precision` (nouv.) | VARCHAR(20) enum | `coordinates.precision` | `exact`, `approx_center` |
+| `coord_precision` (nouv.) | VARCHAR(20) enum | `coordinates.precision` | NOT NULL ; `exact`, `approx_center` |
 | `address` (modifiée) | JSONB | D7 | NULL |
 | `opening_hours_raw`, `opening_hours`, `hours_status` | existants | D8 | |
 | `assumed_opening_hours` (nouv.) | JSONB | D8 | NULL |
@@ -361,15 +376,15 @@ moment.
 | `cost_origin` (nouv.) | VARCHAR(20) enum | `values.cost_mad.origin` | `osm`, `estimated`, `assumed`, `manual` ; NULL ⇔ coût NULL |
 | `visit_duration_min` | INTEGER | `values.visit_duration_min.value` | NULL si `missing` |
 | `duration_origin` (nouv.) | VARCHAR(20) enum | `values.visit_duration_min.origin` | idem |
-| `data_quality` (modifiée) | NUMERIC(7,6) | `scores.quality` | 0 à 1 |
-| `rank_score` (nouv.) | NUMERIC(7,6) | `scores.rank_score` | 0 à 1 |
-| `osm_notoriety_proxy` (nouv.) | NUMERIC(7,6) | `scores.osm_notoriety_proxy.score` | 0 à 1 |
-| `tourism_relevance` (nouv.) | VARCHAR(20) enum | `tourism_relevance.value` | 4 valeurs E5.4 |
-| `rank`, `rank_in_category` (nouv.) | INTEGER NULL | `selection` (aussi dans `enriched`) | > 0 ; CHECK de sélection (ci-dessous) |
+| `data_quality` (modifiée) | NUMERIC(7,6) | `scores.quality` | NOT NULL, défaut 0 (inchangés) ; 0 à 1 |
+| `rank_score` (nouv.) | NUMERIC(7,6) | `scores.rank_score` | NULL ; 0 à 1 |
+| `osm_notoriety_proxy` (nouv.) | NUMERIC(7,6) | `scores.osm_notoriety_proxy.score` | NULL ; 0 à 1 |
+| `tourism_relevance` (nouv.) | VARCHAR(20) enum | `tourism_relevance.value` | NULL ; 4 valeurs E5.4 |
+| `rank`, `rank_in_category` (nouv.) | INTEGER NULL | `selection` (aussi dans `enriched`) | > 0 ; CHECK de sélection (ci-dessous) ; `rank` unique, contrainte différée `uq_pois_rank` |
 | `phase` (nouv.) | VARCHAR(20) enum NULL | `selection.phase` | `minimum`, `target`, `fill` ; CHECK de sélection |
 | `enriched` (nouv.) | JSONB | enregistrement complet, `selection` compris (D3) | NOT NULL ; `selection` = colonnes pour un lieu actif |
 | `is_active` | existant | D4 | |
-| `catalogue_load_id` (nouv.) | FK `catalogue_loads.id` | chargement en cours (D4, étape 5) ; inchangé à la désactivation | RESTRICT |
+| `catalogue_load_id` (nouv.) | FK `catalogue_loads.id` | chargement en cours (D4, étape 5) ; inchangé à la désactivation | NULL ; RESTRICT |
 | `popularity_score`, `embedding`, `curation_status` | existants | non alimentés (D5 ; embeddings plus tard ; `auto` par défaut) | inchangés |
 
 **CHECK de sélection** (`ck_pois_selection_state`) : les trois colonnes sont renseignées
@@ -379,23 +394,51 @@ OR (NOT is_active AND rank IS NULL AND rank_in_category IS NULL AND phase IS NUL
 Conséquence : un futur lieu `manual` actif hors sélection (D2, génération reportée) exigera de
 revoir cette contrainte.
 
-Index ajoutés : unique `place_id` ; unique partiel `rank WHERE is_active` ; `(category_id,
-is_active)`. Conservés : GiST `geom`, GIN trigram `name`, `category_id`. Aucun index sur
-`enriched` tant qu'aucune requête ne le justifie.
+**Unicité du rang** (`uq_pois_rank`) : contrainte `UNIQUE (rank) DEFERRABLE INITIALLY DEFERRED`,
+vérifiée au COMMIT (voir D4). Elle remplace l'index unique partiel `rank WHERE is_active` envisagé
+initialement, avec une protection équivalente : le CHECK de sélection impose `rank IS NULL` à tout
+lieu inactif et un rang non `NULL` à tout lieu actif, et les valeurs `NULL` ne se heurtent pas dans
+une contrainte d'unicité ; seuls les lieux actifs sont donc concernés. Le CHECK de sélection
+(`ck_pois_selection_state`) est conservé sans changement. `rank_in_category` n'est pas unique.
 
-**`catalogue_loads`** (nouvelle) : `id` SERIAL PK ; `run_id VARCHAR(16)` ;
+Contraintes d'unicité et index ajoutés : unique `place_id` (`uq_pois_place_id`, **non
+différée**, arbitre de l'UPSERT) ; unique `rank` (`uq_pois_rank`, différée) ; index
+`(category_id, is_active)`. Conservés : GiST `geom`, GIN trigram `name`, `category_id`. Aucun
+index sur `enriched` tant qu'aucune requête ne le justifie.
+
+**Nullabilités** (amendement E6.1) : `coord_precision` NOT NULL (tout lieu a des coordonnées
+et donc une précision) ; `tourism_relevance`, `rank_score` et `osm_notoriety_proxy` NULL (un
+futur lieu `manual` n'aura pas de valeurs E5 ; le chargeur les renseigne toujours pour un lieu du
+catalogue) ; `catalogue_load_id` NULL (un lieu manuel n'est issu d'aucun chargement ; le chargeur
+le renseigne toujours) ; `data_quality` reste NOT NULL avec le défaut 0, seul son type change.
+`place_id` et `enriched` sont NOT NULL (D2, D3) ; `cost_origin`/`duration_origin`,
+`assumed_opening_hours`, `address`, `rank`, `rank_in_category` et `phase` sont NULL selon les
+règles déjà décrites.
+
+**`catalogue_loads`** (nouvelle) : `id` SERIAL PK ; `run_id VARCHAR(16) NOT NULL` ;
 `catalogue_sha256`, `enriched_sha256`, `curation_sha256`, `categories_sha256` en `CHAR(64)` NOT
 NULL ; `decisions_sha256 CHAR(64)` NULL (fichier de décisions absent, contrat E5.7) ;
 `places_count INTEGER NOT NULL` ; `inserted`, `updated`, `reactivated`, `deactivated` en
 `INTEGER NOT NULL DEFAULT 0` (à 0 à l'insertion, étape 4 de D4, renseignés à l'étape 7) ;
-`loaded_at TIMESTAMPTZ DEFAULT now()`. `categories_sha256` est retenue car sa provenance est
+`loaded_at TIMESTAMPTZ NOT NULL DEFAULT now()`. `categories_sha256` est retenue car sa provenance est
 établie (D9). Pas d'unicité sur `catalogue_sha256` : un catalogue antérieur peut être rechargé
 (D4) ; l'idempotence se juge sur le dernier chargement. Seuls les chargements réussis y figurent
 (même transaction).
 
-Toutes les énumérations suivent ADR 004 (`str_enum`, VARCHAR + CHECK). La descente de la
-migration supprime les colonnes ajoutées et `catalogue_loads` : les données chargées sont perdues
-(rechargeables depuis le catalogue).
+Toutes les énumérations suivent ADR 004 (`str_enum`, VARCHAR + CHECK).
+
+**Garde-fous de la migration n° 2** (amendement E6.1) :
+- **montée** : refusée explicitement, avec un message clair, si `pois` contient au moins une
+  ligne (ajout de colonnes `NOT NULL` sans défaut, changements de type de `data_quality` et
+  `address`) ; sur une table vide, elle s'applique ;
+- **descente** : refusée explicitement, avec un message clair, si `pois` contient au moins une
+  ligne. Revenir de `address JSONB` à `VARCHAR(500)` détruirait les adresses (aucune conversion
+  fidèle), et la descente supprime aussi les colonnes ajoutées (`place_id`, `enriched`, scores,
+  sélection…) ; elle n'est donc jamais une perte silencieuse de données chargées. Sur une table
+  `pois` vide, la descente est autorisée : `address` repasse en `VARCHAR(500)` sans données à
+  convertir, `data_quality` en `REAL`, les colonnes ajoutées et `catalogue_loads` sont
+  supprimées. Pour redescendre une base chargée, il faut d'abord vider `pois` volontairement
+  (opération hors migration) ; les données restent rechargeables depuis le catalogue.
 
 ## 6. Stratégie de chargement
 1. Résolution de la collecte : `--run RUN_ID|latest`. **Décision** : `latest` désigne la plus
@@ -441,6 +484,26 @@ pour une catégorie sans horaires supposés publiés.
 Les tests n'utilisent jamais `backend/data/` (ignoré par Git) : catalogues de test générés par
 un utilitaire qui écrit trois fichiers cohérents (empreintes chaînées).
 
+**Périmètre des bases** (amendement E6.1) : E6.1 à E6.4 appliquent et testent les migrations
+**exclusivement** sur `tourisme_test` (`TEST_DATABASE_URL`, via `tests/conftest.py`). La base
+`tourisme` n'est **pas** migrée avant E6.5 : aucune commande `alembic upgrade` ni aucun
+chargement n'y est lancé avant cette étape ; elle reste en `77e63fbd415c`. Le garde-fou existant
+de `conftest.py` (arrêt si `TEST_DATABASE_URL` = `DATABASE_URL`) est conservé.
+
+**Nettoyage** (amendement E6.1) : `pois` doit être vide avant le `downgrade base` final de
+`conftest.py`, sinon le garde-fou de descente le refuse (section 5).
+- Les tests qui passent par `db_session` (transaction externe annulée) ne laissent aucune ligne
+  et n'ont rien à nettoyer.
+- Les tests qui valident réellement des transactions (connexions séparées, `COMMIT`, verrou,
+  chargements concurrents) utilisent une fixture de nettoyage dont la partie après `yield`
+  s'exécute **toujours**, que le test réussisse ou échoue : suppression, dans l'ordre des clés
+  étrangères, des lignes de `itinerary_stops`, `itineraries`, `pois`, `catalogue_loads` et
+  `categories`. Le nettoyage n'attrape aucune exception du test : un échec du test reste un échec,
+  et une erreur de nettoyage est signalée à part (erreur de fixture), jamais ignorée.
+- Avant le `downgrade base`, `conftest.py` vérifie que `pois` est vide ; sinon la session échoue
+  avec un message qui indique le nombre de lignes restantes. Aucun vidage automatique en fin de
+  session ne vient masquer un test qui aurait oublié son nettoyage.
+
 - **Unitaires** (`tests/unit/test_load_reader.py`, `test_load_mapping.py`) : `format_version`,
   chaîne d'empreintes, `categories_sha256`, `run_id` différent entre les trois fichiers ou du
   dossier, compteurs annoncés incohérents (`count`, `totals`, `by_category`), `place_id` dupliqué
@@ -453,13 +516,18 @@ un utilitaire qui écrit trois fichiers cohérents (empreintes chaînées).
   `fallback_hours()` avec la date de référence d'E5.3 (option B), échec du secours (repli invalide,
   date introuvable) refusé sans écriture.
 - **Intégration** (`tests/integration/`, base `tourisme_test`) : migration montante et descendante
-  et synchronisation modèles/migrations (tests existants étendus) ; contraintes nouvelles ;
+  et synchronisation modèles/migrations (tests existants étendus) ; garde-fous de la migration
+  n° 2 : montée et descente refusées si `pois` contient une ligne (message explicite, schéma
+  inchangé), autorisées sur une table vide ; contraintes nouvelles ;
   chargement complet et comptes par catégorie ; coordonnées relues (`ST_X`, `ST_Y`) égales au
   JSON ; idempotence (second chargement : aucune écriture) ; rollback après panne simulée au milieu,
   y compris l'annulation de la ligne `catalogue_loads` ; `catalogue_load_id` des lieux chargés égal
   au nouveau chargement, ancien `catalogue_load_id` conservé pour les lieux désactivés ; compteurs
   de `catalogue_loads` exacts ; CHECK de sélection (actif sans rang refusé, inactif avec rang
-  refusé) ;
+  refusé) ; unicité différée de `rank` : deux lieux actifs qui **échangent leurs rangs** dans une
+  même transaction sont acceptés au COMMIT, deux lieux actifs laissés au même rang sont refusés au
+  COMMIT (et non à l'instruction), plusieurs lieux inactifs sans rang acceptés ; UPSERT
+  `ON CONFLICT (place_id)` fonctionnel avec la contrainte différée présente ;
   désactivation puis réactivation, avec conservation du même `id` SQL ; lieu référencé par un
   itinéraire conservé et désactivé, `enriched` gardant sa dernière `selection` ; rechargement
   d'un catalogue antérieur (nouvelle ligne `catalogue_loads`, lieux réactivés avec leurs `id`) ;
@@ -476,9 +544,9 @@ un utilitaire qui écrit trois fichiers cohérents (empreintes chaînées).
 | # | Objectif | Fichiers | Dépend de | Critères d'acceptation |
 |---|---|---|---|---|
 | E6.0 | Cet ADR, décisions validées | `docs/adr/007-chargement-catalogue-postgis.md` | — | D1 à D10 décidées (D8 : approche hybride) ; aucun point ouvert ; tranchés : préfixe `manual:` réservé, pas de `--force`, `popularity_score` conservée non alimentée, `housename`/`suburb` hors `address`, définition de `latest`, compteurs sans double comptage ; reportés : définition des conventions d'identification des lieux manuels (saisie manuelle ; `manual:` réservé, non obligatoire), usage ou suppression de `popularity_score` (B1 ou source réelle), endpoints (B1, D10) |
-| E6.1 | Migration n° 2 et modèles | `alembic/versions/…`, `app/models/poi.py`, `category.py`, `enums.py`, nouveau `catalogue_load.py`, `tests/integration/test_migrations.py`, `test_models.py` | E6.0 | Montée/descente propres ; modèles synchronisés ; contraintes testées ; tests existants verts |
+| E6.1 | Migration n° 2 et modèles | `alembic/versions/…`, `app/models/poi.py`, `category.py`, `enums.py`, nouveau `catalogue_load.py`, `tests/conftest.py`, `tests/integration/test_migrations.py`, `test_models.py` | E6.0 | Montée/descente propres, refusées si `pois` n'est pas vide ; migrations appliquées sur `tourisme_test` uniquement (`tourisme` reste en `77e63fbd415c`) ; `pois` vérifié vide avant le `downgrade base` final ; modèles synchronisés ; contraintes testées, dont `uq_pois_rank` différée (échange de rangs accepté au COMMIT) ; tests existants verts |
 | E6.2 | Lecteur et conversion | `etl/load/reader.py`, `mapping.py`, utilitaire de catalogue de test, tests unitaires | E6.0 | Contrôles et conversion testés sans base |
-| E6.3 | Service transactionnel | `etl/load/service.py`, tests d'intégration | E6.1, E6.2 | Idempotence sans doublon dans `catalogue_loads`, rollback, désactivation/réactivation avec `id` conservés, catalogue antérieur, chargements concurrents, itinéraires préservés |
+| E6.3 | Service transactionnel | `etl/load/service.py`, tests d'intégration | E6.1, E6.2 | Idempotence sans doublon dans `catalogue_loads`, rollback, désactivation/réactivation avec `id` conservés, catalogue antérieur avec rangs réattribués, chargements concurrents, itinéraires préservés |
 | E6.4 | Commande `etl load` | `etl/load/command.py`, `etl/cli.py`, tests CLI | E6.3 | Codes 0/1/2, résumé, erreurs sur stderr |
 | E6.5 | Chargement réel et documentation | `docs/data-pipeline.md`, ADR 007 (statut) | E6.4 | 170 lieux actifs, second chargement sans écriture, requêtes spatiales vérifiées |
 
@@ -489,14 +557,22 @@ Validation commune : `pytest -q`, `ruff check .`, `ruff format --check .` dans l
   chargeur modifie l'une sans l'autre. Le chargeur est le seul écrivain en E6.
 - **`data_quality` change de type** : sans risque aujourd'hui (table vide) ; à faire avant tout
   chargement.
-- **`address` change de type** : idem.
+- **`address` change de type** : idem ; la descente est refusée tant que `pois` n'est pas vide
+  (section 5), pour ne jamais détruire d'adresses en silence.
 - **Lecture de `places_enriched.json`** (10 Mo) à chaque chargement pour D9.
+- **Unicité différée de `rank`** : un doublon n'est détecté qu'au COMMIT, et non à l'instruction
+  fautive ; le message d'erreur est donc moins localisé. Les contrôles de lecture (rangs 1 à n
+  uniques, section 6) l'écartent en amont ; la contrainte reste la garantie finale.
 - **Horaires des catégories** (D8) : l'option A dépend de la présence d'un lieu `unknown` par
   catégorie ; le secours B réutilise une fonction d'E5.3 et dépend de sa date de référence ; un
   échec refuse le chargement plutôt que de laisser une catégorie sans horaires.
-- **Base de développement** : E6.5 est la première écriture du projet dans `tourisme`.
+- **Base de développement** : E6.5 est la première écriture du projet dans `tourisme`, y compris
+  sa migration (E6.1 à E6.4 n'utilisent que `tourisme_test`, section 8).
 - **Base de test** : vidée à chaque session (`downgrade base`), ce qui teste la descente à chaque
-  exécution.
+  exécution. Avec le garde-fou de descente, `pois` doit être vide à la fin de la session : les
+  tests qui valident réellement des transactions (chargements concurrents, E6.3) nettoient leurs
+  lignes par une fixture exécutée même en cas d'échec, et `conftest.py` vérifie que `pois` est
+  vide avant le `downgrade base` final (section 8).
 
 ## 11. Conséquences
 **Positives** : catalogue interrogeable (spatial, catégorie, rang) sans perte ; identifiants
