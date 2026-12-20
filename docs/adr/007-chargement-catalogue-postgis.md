@@ -151,7 +151,8 @@ divergence n'est possible tant que seul le chargeur écrit (voir risques).
 
 ### D4. Chargement : UPSERT par `place_id` et désactivation
 **Décision**, dans **une seule transaction** :
-1. `pg_advisory_xact_lock(<clé constante du chargeur>)`, **première instruction de la
+1. `pg_advisory_xact_lock(<clé constante du chargeur>)` (`LOAD_LOCK_KEY`, amendement E6.3, A ;
+   transaction en READ COMMITTED, B), **première instruction de la
    transaction**, avant le contrôle d'idempotence (lecture de `catalogue_loads`) et avant toute
    écriture : un second chargement attend la fin du premier, puis voit son résultat ; le verrou
    est libéré au commit ou au rollback ;
@@ -163,10 +164,12 @@ divergence n'est possible tant que seul le chargeur écrit (voir risques).
    `catalogue_load_id` = l'`id` obtenu à l'étape 4 : `id` du lieu inchangé, toutes les colonnes et
    `enriched` remplacées, `is_active = true` (réactivation d'un lieu qui réapparaît : même ligne,
    même `id`) ;
-6. lieux actifs absents du catalogue : `is_active = false`, `rank`, `rank_in_category` et `phase`
-   à `NULL` (ils ne font plus partie de la sélection) ; ils **conservent leur ancien
-   `catalogue_load_id`** (dernier chargement où ils figuraient) et leurs autres colonnes ; aucune
-   suppression, les itinéraires restent valides ;
+6. lieux actifs **de source `osm`** absents du catalogue (amendement E6.3, E :
+   `source = 'osm' AND is_active AND place_id <> ALL(:ids)`) : `is_active = false`, `rank`,
+   `rank_in_category` et `phase` à `NULL` (ils ne font plus partie de la sélection) ; ils
+   **conservent leur ancien `catalogue_load_id`** (dernier chargement où ils figuraient) et leurs
+   autres colonnes ; aucune suppression, les itinéraires restent valides. Les lieux de source
+   `manual` ne sont **jamais** désactivés par un chargement du catalogue OSM ;
 7. mise à jour des compteurs de la ligne `catalogue_loads` (`inserted`, `updated`,
    `reactivated`, `deactivated`, définis ci-dessous) ;
 8. commit.
@@ -190,7 +193,8 @@ l'unicité de `place_id` (`uq_pois_place_id`), qui reste une contrainte **non di
 contrainte différée ne peut pas servir d'arbitre à `ON CONFLICT`) ; `uq_pois_rank` n'est jamais
 utilisée comme arbitre.
 
-**Catalogue déjà chargé** : si `catalogue_sha256` est celui du **dernier** chargement réussi, le
+**Catalogue déjà chargé** : si `catalogue_sha256` est celui du **dernier** chargement réussi
+(ligne de `catalogue_loads` d'`id` le plus grand, amendement E6.3, C), le
 chargeur ne modifie rien, n'ajoute **aucune** ligne à `catalogue_loads` et le signale (« déjà
 chargé »). Le verrou étant pris avant ce contrôle, deux chargements simultanés du même catalogue
 donnent un chargement et un « déjà chargé », jamais deux lignes. Si c'est celui d'un chargement plus
@@ -209,7 +213,8 @@ sera envisagé que si une écriture hors chargeur apparaît.
   valeurs n'ont pas changé) ;
 - `reactivated` : `place_id` présent **et inactif** avant le chargement (ligne réécrite et
   réactivée) ; il n'est **pas** compté aussi dans `updated` ;
-- `deactivated` : lieu actif avant le chargement et absent du catalogue (étape 6).
+- `deactivated` : lieu **de source `osm`**, actif avant le chargement et absent du catalogue
+  (étape 6, amendement E6.3, E) ; un lieu `manual` n'est jamais compté.
 
 Invariant contrôlé avant le commit : `inserted + updated + reactivated = places_count` (nombre
 de lieux du catalogue) ; sinon la transaction est annulée.
@@ -398,6 +403,54 @@ proviennent exactement du même contenu. Même principe qu'E5.7 (`snapshot_confi
 (section 5). E6.2 n'a aucune dépendance à PostGIS (ni fonction spatiale, ni connexion) et reste
 testable sans base (section 9).
 
+### Décisions complémentaires d'E6.3 (amendement E6.3)
+Ces décisions précisent la mise en œuvre du service transactionnel (E6.3 : `service.py`). A à D
+et F complètent D4 et la section 5 sans les modifier ; **E restreint explicitement D4** (étape 6
+et compteur `deactivated`, amendés à leur place).
+
+**A. Verrou consultatif**. **Décision** : la clé de `pg_advisory_xact_lock` (D4, étape 1) est la
+constante entière littérale 64 bits `LOAD_LOCK_KEY = 0x5046_4145_3600_0007`, nommée et commentée
+dans `service.py`. Elle est **réservée au chargeur du catalogue** : aucun autre verrou de
+l'application ne doit l'utiliser (vérifié : aucun autre verrou consultatif n'existe dans le
+dépôt). Elle n'est jamais calculée à l'exécution (pas de `hashtext()`, fonction interne de
+PostgreSQL).
+
+**B. Isolation**. **Décision** : la transaction du chargeur est configurée **explicitement** en
+`READ COMMITTED`. C'est la condition de D4 (« un second chargement attend la fin du premier, puis
+voit son résultat ») : en READ COMMITTED, chaque instruction prend un nouvel instantané, si bien
+que le contrôle d'idempotence, exécuté après l'obtention du verrou, voit la ligne
+`catalogue_loads` validée par le premier chargement. En `REPEATABLE READ`, l'instantané serait
+celui de la prise du verrou et le second chargement ne la verrait pas.
+
+**C. Dernier chargement réussi**. **Décision** : il est déterminé par
+`ORDER BY id DESC LIMIT 1` sur `catalogue_loads`. Les chargements étant sérialisés par le verrou,
+l'ordre des `id` est celui des COMMIT. `loaded_at` (`now()`, heure de **début** de transaction)
+n'est pas le critère.
+
+**D. UPSERT**. **Décision** : les UPSERT de `pois` (D4, étape 5) et de `categories` (étape 3)
+fixent explicitement `updated_at = now()` (`onupdate` de SQLAlchemy ne s'applique pas à
+`ON CONFLICT … DO UPDATE`) ; la désactivation (étape 6) le fixe aussi. Sont **préservés** :
+`id`, `created_at`, et pour `pois` `popularity_score`, `embedding` et `curation_status` (non
+alimentés en E6, D5). Toutes les autres colonnes produites par la conversion (E6.2) sont
+remplacées, conformément à D4.
+
+**E. Portée de la désactivation** (amende D4, étape 6 et compteur `deactivated`).
+**Décision** : seuls les lieux actifs **de source `osm`** absents du catalogue sont désactivés,
+avec la condition `source = 'osm' AND is_active AND place_id <> ALL(:ids)` ; `deactivated` ne
+compte que ces lieux. Les lieux de source `manual` ne sont **jamais** désactivés par un
+chargement du catalogue OSM. **Limitation future** : un lieu `manual` actif porte un rang
+(`ck_pois_selection_state`), que le chargement ne libère pas ; il peut entrer en conflit avec un
+rang du catalogue sur `uq_pois_rank` (échec au COMMIT, transaction annulée). Ces contraintes
+seront réexaminées avec la future saisie manuelle (D2, section 5) ; elles ne sont **pas**
+modifiées en E6.3. Aucun lieu `manual` n'existe aujourd'hui.
+
+**F. Réinitialisation volontaire d'un chargement**. **Décision** : opération manuelle, hors
+chargeur, décrite en section 5 : dans une seule transaction, acquisition du verrou
+`LOAD_LOCK_KEY` (A) avant toute suppression, puis suppression des lignes de `pois`, puis de
+`catalogue_loads`, puis COMMIT ; elle supprime l'historique des chargements ; elle est refusée
+(`ON DELETE RESTRICT`) tant que des itinéraires référencent des lieux, auquel cas toute la
+transaction est annulée, et ne supprime jamais d'itinéraire ; aucun paramètre `--force` (D4).
+
 ## 5. Modèle relationnel cible (migration n° 2)
 **`categories`** : inchangée, sauf la structure documentée de `default_opening_hours` (D8).
 
@@ -440,7 +493,11 @@ ensemble pour un lieu actif, et toutes à `NULL` pour un lieu désactivé :
 `(is_active AND rank IS NOT NULL AND rank_in_category IS NOT NULL AND phase IS NOT NULL)
 OR (NOT is_active AND rank IS NULL AND rank_in_category IS NULL AND phase IS NULL)`.
 Conséquence : un futur lieu `manual` actif hors sélection (D2, génération reportée) exigera de
-revoir cette contrainte.
+revoir cette contrainte. De même, un lieu `manual` actif porte un rang, que le chargement du
+catalogue ne libère pas (il ne désactive que les lieux `osm`, amendement E6.3, E) : ce rang peut
+entrer en conflit avec un rang du catalogue sur `uq_pois_rank`, et le chargement échouerait au
+COMMIT. Ces contraintes seront réexaminées avec la future saisie manuelle ; elles ne sont pas
+modifiées en E6.
 
 **Unicité du rang** (`uq_pois_rank`) : contrainte `UNIQUE (rank) DEFERRABLE INITIALLY DEFERRED`,
 vérifiée au COMMIT (voir D4). Elle remplace l'index unique partiel `rank WHERE is_active` envisagé
@@ -487,6 +544,24 @@ Toutes les énumérations suivent ADR 004 (`str_enum`, VARCHAR + CHECK).
   convertir, `data_quality` en `REAL`, les colonnes ajoutées et `catalogue_loads` sont
   supprimées. Pour redescendre une base chargée, il faut d'abord vider `pois` volontairement
   (opération hors migration) ; les données restent rechargeables depuis le catalogue.
+
+**Réinitialisation volontaire d'un chargement** (amendement E6.3, F) : opération manuelle, hors
+migration et hors chargeur, qui supprime les lignes de `pois` **puis** celles de
+`catalogue_loads`, dans **une seule transaction** :
+1. `pg_advisory_xact_lock(LOAD_LOCK_KEY)`, le même verrou que le chargeur (amendement E6.3, A),
+   **avant toute suppression** : réinitialisations et chargements concurrents sont sérialisés ;
+2. suppression des lignes de `pois` ;
+3. suppression des lignes de `catalogue_loads` ;
+4. COMMIT.
+
+Si `ON DELETE RESTRICT` empêche une suppression à cause d'un itinéraire, **toute** la
+transaction est annulée. Les deux tables sont vidées ensemble : vider
+`pois` seul laisserait la dernière empreinte dans `catalogue_loads`, et le chargeur répondrait
+« déjà chargé » sans rien recharger (D4). Cette procédure **supprime l'historique des
+chargements**. Elle est **refusée** tant que des itinéraires référencent des lieux
+(`itinerary_stops.poi_id`, `ON DELETE RESTRICT`) : la transaction échoue et rien n'est supprimé ;
+les itinéraires ne sont **jamais** supprimés par cette procédure. Aucun paramètre `--force`
+n'existe (D4). `categories` n'est pas concernée.
 
 ## 6. Stratégie de chargement
 1. Résolution de la collecte : `--run RUN_ID|latest`. **Décision** : `latest` désigne la plus
