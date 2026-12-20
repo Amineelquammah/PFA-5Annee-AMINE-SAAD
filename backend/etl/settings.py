@@ -9,6 +9,7 @@ Les champs inconnus sont refusés (extra="forbid") : une faute de frappe dans un
 
 from __future__ import annotations
 
+import math
 import os
 from collections import Counter
 from collections.abc import Mapping
@@ -336,8 +337,33 @@ class CategoryTarget(FrozenModel):
         return self
 
 
+Share = Annotated[Decimal, Field(gt=0, le=1, decimal_places=SCORE_DECIMAL_PLACES)]
+
+
+class GroupCap(FrozenModel):
+    """Plafond d'un groupe de catégories (docs/adr/006, D5) : une LIMITE MAXIMALE, jamais une
+    cible. Exemple : restaurants et cafés réunis, au plus 40 % du catalogue."""
+
+    categories: tuple[Annotated[str, Field(pattern=CATEGORY_CODE_PATTERN)], ...] = Field(
+        min_length=1
+    )
+    max_share: Share
+
+    @field_validator("categories")
+    @classmethod
+    def _unique_categories(cls, categories: tuple[str, ...]) -> tuple[str, ...]:
+        if duplicates := _duplicates(list(categories)):
+            raise ValueError(f"catégories en double : {duplicates}")
+        return tuple(sorted(categories))
+
+
+class GroupCaps(FrozenModel):
+    food: GroupCap
+
+
 class DiversitySettings(FrozenModel):
-    max_share_per_category: float = Field(gt=0, le=1)
+    max_share_per_category: Share
+    group_caps: GroupCaps
     per_category: Annotated[
         Mapping[str, CategoryTarget], Field(min_length=1), AfterValidator(_freeze_mapping)
     ]
@@ -350,14 +376,50 @@ class CurationConfig(FrozenModel):
     ranking: RankingWeights
     diversity: DiversitySettings
 
+    @property
+    def category_share_cap(self) -> int:
+        """Nombre maximal de lieux par catégorie : floor(max_share_per_category × target_total)."""
+        return math.floor(self.diversity.max_share_per_category * self.catalogue.target_total)
+
+    @property
+    def food_cap(self) -> int:
+        """Nombre maximal de lieux du groupe food : floor(max_share × target_total)."""
+        return math.floor(self.diversity.group_caps.food.max_share * self.catalogue.target_total)
+
     @model_validator(mode="after")
-    def _check_minimums_fit(self) -> CurationConfig:
-        total_min = sum(t.min for t in self.diversity.per_category.values())
-        if total_min > self.catalogue.max_total:
-            raise ValueError(
+    def _check_quotas_fit(self) -> CurationConfig:
+        """Cohérence D5 (docs/adr/006) : les quotas doivent pouvoir être respectés ensemble."""
+        targets = self.diversity.per_category
+        catalogue = self.catalogue
+        problems = []
+        total_min = sum(t.min for t in targets.values())
+        if total_min > catalogue.min_total:
+            problems.append(
                 f"la somme des minimums par catégorie ({total_min}) dépasse "
-                f"catalogue.max_total ({self.catalogue.max_total})"
+                f"catalogue.min_total ({catalogue.min_total})"
             )
+        total_target = sum(t.target for t in targets.values())
+        if total_target > catalogue.target_total:
+            problems.append(
+                f"la somme des objectifs par catégorie ({total_target}) dépasse "
+                f"catalogue.target_total ({catalogue.target_total})"
+            )
+        if over := sorted(code for code, t in targets.items() if t.max > self.category_share_cap):
+            problems.append(
+                f"maximum supérieur à la part maximale par catégorie "
+                f"({self.category_share_cap} lieux) : {over}"
+            )
+        food = self.diversity.group_caps.food
+        if unknown := sorted(set(food.categories) - set(targets)):
+            problems.append(f"group_caps.food : catégories absentes de per_category : {unknown}")
+        food_target = sum(targets[c].target for c in food.categories if c in targets)
+        if food_target > self.food_cap:
+            problems.append(
+                f"la somme des objectifs de group_caps.food ({food_target}) dépasse son "
+                f"plafond ({self.food_cap} lieux)"
+            )
+        if problems:
+            raise ValueError(" ; ".join(problems))
         return self
 
 

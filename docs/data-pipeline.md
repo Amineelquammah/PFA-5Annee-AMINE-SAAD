@@ -4,7 +4,7 @@
 
 ## Objectif
 
-Construire, de façon reproductible, un catalogue de **100 à 300 lieux touristiques de qualité à Marrakech**
+Construire, de façon reproductible, un catalogue d'**au plus 170 lieux touristiques de qualité à Marrakech** (alerte sous 100)
 à partir d'OpenStreetMap, puis le charger dans PostgreSQL/PostGIS.
 
 ## Vue d'ensemble
@@ -134,7 +134,11 @@ format proprement.
 La qualité et la diversité priment sur le respect strict des objectifs :
 - `min_quality` est un **seuil strict**. Un lieu en dessous n'est jamais retenu, même si sa catégorie
   manque de lieux ; le manque est signalé dans le rapport.
-- `per_category.min` et `target` sont des **objectifs indicatifs**.
+- `catalogue.target_total` (170) est le **plafond effectif** de la sélection, jamais forcé à la hausse ;
+  `catalogue.min_total` (100) un seuil d'alerte ; `catalogue.max_total` (300) une borne de validation
+  de la configuration, sans effet direct sur la sélection.
+- `per_category.min` et `target` sont des **objectifs indicatifs**. La sélection complète ensuite chaque
+  catégorie jusqu'à son maximum, dans la limite de `target_total`.
 - `per_category.max` et `max_share_per_category` sont des **plafonds** qui garantissent la diversité.
 - `ranking` donne les poids du score de classement : `quality` (au moins 0,70) et `osm_notoriety_proxy`,
   indice indirect de notoriété issu d'OpenStreetMap ; leur somme vaut 1.
@@ -235,7 +239,7 @@ Collecte interrompue après le premier lot, puis reprise avec `--resume latest` 
 - 9 lots sur 9 terminés, 1 710 éléments lus, dont 1 707 uniques ;
 - 0 élément sans coordonnées.
 
-Ces volumes sont **bruts** : la sélection de 100 à 300 lieux a lieu en E5.
+Ces volumes sont **bruts** : la sélection d'au plus 170 lieux a lieu en E5.
 
 ## Nettoyage et dédoublonnage (E3) : `python -m etl transform`
 
@@ -375,7 +379,7 @@ backend/data/processed/<collecte>/clean/   (ignoré par Git)
 affiche `name:fr`. Les deux noms et leur provenance sont conservés (`variants`,
 `name_alternatives`, `sources`). La règle générale n'est pas modifiée à ce stade.
 
-Ces volumes restent **avant sélection** : le catalogue final de 100 à 300 lieux est construit en E5.
+Ces volumes restent **avant sélection** : le catalogue final d'au plus 170 lieux est construit en E5.
 
 ## Horaires d'ouverture (E4) : `python -m etl hours`
 

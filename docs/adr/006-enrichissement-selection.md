@@ -22,8 +22,8 @@ L'audit de préparation a montré quatre difficultés :
   reconnus.
 
 E5 doit enrichir chaque lieu avec des valeurs dont la provenance est connue, mesurer la qualité des
-données sans rien inventer, puis sélectionner un catalogue de 100 à 300 lieux diversifié pour le
-MVP.
+données sans rien inventer, puis sélectionner un catalogue diversifié d'au plus 170 lieux
+(`target_total`, jamais forcé à la hausse ; alerte sous 100) pour le MVP.
 
 ## Décisions
 
@@ -181,11 +181,20 @@ Ménara (`garden_park`). E5.0 à E5.6 n'en dépendent pas.
    groupes, une composante de 3 lieux). E5.5 ne fusionne, ne supprime et n'écarte aucun lieu : les
    composantes sont transmises à E5.6, avec les paires déclarées distinctes (`separated`) qui
    restent dans une composante par un autre lien.
-5. **Représentant d'une composante (E5.6).** Un seul lieu par composante entre dans le catalogue :
-   le candidat de meilleur `rank_score`, égalités départagées par `place_id`. Ce choix est fait
-   **avant** l'application des quotas de catégories ; les autres membres sont bloqués
-   (`ambiguous_blocked`). Exception : des lieux qu'une décision `keep_separate` déclare distincts
-   peuvent être retenus ensemble.
+5. **Représentant d'une composante (E5.6).** Un seul lieu par composante entre dans le catalogue,
+   choisi **avant** l'application des quotas de catégories :
+   - seuls les **candidats** de la composante sont considérés (éligibles, pertinents, non exclus
+     par décision) ; une composante sans candidat n'a aucun représentant ;
+   - les candidats sont triés par `rank_score` décroissant, puis par `place_id` croissant
+     (comparaison de chaînes : `osm:node/10` précède `osm:node/9`) ; le premier est retenu ;
+   - un candidat suivant n'est retenu aussi que s'il est déclaré distinct, par une décision
+     `keep_separate`, de **chacun** des représentants déjà retenus dans la composante ;
+   - les autres candidats sont bloqués (`ambiguous_blocked`), avec les représentants qui les
+     bloquent (`kept`) ;
+   - **aucun remplacement** : un représentant que les quotas ou les plafonds empêchent ensuite
+     d'entrer n'est pas remplacé par un autre membre, qui reste bloqué.
+   Une décision `keep_separate` qui couvre un groupe entier le résout dès E5.5 : ses lieux ne
+   sont alors reliés par aucune composante.
 6. Première décision : Jemaa el-Fna `same_place`, `keep = osm:way/1205420793` (la place),
    `drop = [osm:node/3733264423, osm:relation/7487205]`. Le musée Jemaa el-Fna
    (`way/476368906`) est un lieu distinct et reste candidat. Sur la collecte actuelle, la
@@ -198,8 +207,8 @@ Ménara (`garden_park`). E5.0 à E5.6 n'en dépendent pas.
 | Paramètre | Valeur | Nature |
 |---|---|---|
 | `catalogue.min_total` | 100 | seuil d'alerte (signalé s'il n'est pas atteint, jamais forcé) |
-| `catalogue.target_total` | 170 | **objectif indicatif**, non contraignant |
-| `catalogue.max_total` | 300 | limite stricte |
+| `catalogue.target_total` | 170 | **plafond effectif de la sélection**, jamais forcé à la hausse |
+| `catalogue.max_total` | 300 | borne de validation de la configuration (`target_total ≤ max_total`), sans effet direct sur la sélection |
 | `diversity.max_share_per_category` | 0,30 (de l'objectif : 51 lieux) | limite stricte |
 | `diversity.group_caps.food` | 0,40, restaurants et cafés réunis | **limite maximale, jamais une cible** |
 | `min_quality` | 0,35 | seuil strict |
@@ -223,18 +232,30 @@ Ménara (`garden_park`). E5.0 à E5.6 n'en dépendent pas.
 alimentaire (65 ≤ 68) ; chaque minimum ≤ objectif ≤ maximum ; maximum de catégorie ≤ part
 maximale (restaurant : 50 ≤ 51) ; `min_total` ≤ `target_total` ≤ `max_total`.
 
+Mise en œuvre (`etl/settings.py`, E5.6) : les parts (`max_share_per_category`,
+`group_caps.food.max_share`) sont des `Decimal` d'au plus 6 décimales, et les plafonds en nombre
+de lieux sont arrondis à l'entier inférieur : `floor(0,30 × 170) = 51`, `floor(0,40 × 170) = 68`.
+Les catégories du groupe sont listées dans le YAML (`group_caps.food.categories:
+[restaurant, cafe]`), sans doublon et toutes présentes dans `per_category` ; `food` est le seul
+groupe accepté.
+
 **Règle d'admission.** Un candidat est ajouté seulement si toutes ces conditions sont vraies :
 
 1. sa catégorie est sous son maximum et sous la part maximale (`floor(0,30 × target_total)`) ;
-2. le total est inférieur à `target_total` (et donc à `max_total`) ;
+2. le total est inférieur à `target_total` (et donc à `max_total`) : `target_total` est le
+   plafond effectif, dans toutes les phases ;
 3. s'il s'agit d'un restaurant ou d'un café, ce groupe compte moins de
    `floor(0,40 × target_total)` lieux (68) ;
 4. il est le représentant de sa composante ambiguë (D4.5), ou n'appartient à aucune composante.
 
 **Trois phases**, chacune ajoutant à chaque fois le meilleur candidat admissible toutes catégories
 confondues (tri par `rank_score` décroissant, puis par `place_id`) : (1) jusqu'au minimum de
-chaque catégorie, (2) jusqu'à son objectif, (3) jusqu'à son maximum. La sélection s'arrête quand
-aucun candidat n'est plus admissible ou que l'objectif est atteint.
+chaque catégorie (`minimum`), (2) jusqu'à son objectif (`target`), (3) jusqu'au maximum de
+chaque catégorie, dans la limite de `target_total` (`fill`). La phase `fill` ne fait donc pas
+croître le total vers `max_total` : elle répartit les places restantes jusqu'à 170 entre les
+catégories qui ont atteint leur objectif. La sélection s'arrête quand aucun candidat n'est plus
+admissible ou que `target_total` est atteint. Les candidats bloqués par ambiguïté (D4.5) n'entrent
+dans aucune phase.
 
 **Garanties.** Les conditions 1, 2 et 4 sont vérifiées à chaque ajout. Si le total atteint 170, la
 condition 3 garantit au plus 40 % de restauration. Un minimum n'est manqué que si la catégorie
@@ -250,8 +271,48 @@ restauration peut dépasser 40 % du total réel. On retire alors le lieu de rest
 bien classé, puis on recommence jusqu'à respecter `restauration ≤ 0,40 × total`. Il n'y a pas de
 nouveau complément : l'arrêt de la sélection prouve qu'aucun lieu touristique n'est admissible, et
 ajouter de la restauration recréerait le dépassement. Chaque retrait réduit la part alimentaire, ce
-qui garantit l'arrêt. Une catégorie alimentaire qui passe sous son minimum est signalée dans
-`impossible_quotas`.
+qui garantit l'arrêt. Le lieu retiré est le dernier dans l'ordre de classement (plus petit
+`rank_score`, puis plus grand `place_id`), quelle que soit sa catégorie : **le plafond alimentaire
+prime sur les minimums**. Une catégorie alimentaire qui passe ainsi sous son minimum est signalée
+dans `impossible_quotas` (motif `food_cap`) et lève l'alerte `food_cap_below_min`.
+
+**Motifs de non-sélection (E5.6).** Chaque lieu non retenu reçoit **tous** ses motifs applicables
+(`reasons`) et un motif principal (`reason`) : le premier dans cet ordre de priorité.
+
+| Priorité | Motif | Signification |
+|---|---|---|
+| 1 | `decision_excluded` | exclu par une décision humaine (`exclude` ou `drop` de `same_place`, D4) |
+| 2 | `not_eligible` | qualité inférieure à `min_quality` (D1) |
+| 3 | `not_relevant` | `tourism_relevance = not_relevant` (D1) |
+| 4 | `ambiguous_blocked` | candidat bloqué par le représentant de sa composante (D4.5) |
+| 5 | `removed_by_food_cap` | retiré par le contrôle final du plafond alimentaire |
+| 6 | `category_full` | sa catégorie a atteint son maximum ou la part maximale |
+| 7 | `food_cap` | le groupe food a atteint son plafond, ou un lieu food de plus dépasserait 40 % du total final |
+| 8 | `target_reached` | le total a atteint `target_total` |
+
+La décision humaine passe en premier parce qu'elle prime sur toute règle automatique ; viennent
+ensuite les conditions de candidature, l'ambiguïté (tranchée avant les quotas), le retrait final,
+puis les limites de sélection, de la plus spécifique à la plus générale. Les motifs 1 à 3 peuvent
+se cumuler ; un candidat bloqué ou retiré n'a pas de motif de quota ; les motifs 6 à 8 peuvent se
+cumuler (exemple : `category_full` et `target_reached`).
+
+**Statuts et alertes.** Le statut d'une catégorie est le plus grave qui s'applique, dans cet
+ordre : `below_min` (sous son minimum), `below_target` (sous son objectif), `capped` (à son
+maximum ou à la part maximale), sinon `ok`. Un minimum manqué figure dans `impossible_quotas` et
+un objectif manqué (minimum atteint) dans `unmet_targets`, avec le nombre de candidats disponibles
+et un motif : `not_enough_candidates`, `category_full` (objectif supérieur à la part maximale,
+exclu par la validation), `food_cap` ou `target_reached`. Alertes : `below_min_total` (total sous
+`min_total`) et `food_cap_below_min` (le plafond alimentaire a fait passer une catégorie sous son
+minimum). Un objectif total non atteint n'est pas une alerte : `target_reached` vaut `false`.
+
+**E5.6 et E5.7.** E5.6 est une étape **pure** (`etl/enrich/selection.py`,
+`select_catalogue()`) : elle reçoit les entrées E5.1, les scores et la pertinence E5.4, les
+décisions E5.5 et `curation.yaml`, et renvoie un résultat immuable (lieux sélectionnés avec
+`rank`, `rank_in_category` et `phase` ; lieux non retenus avec leurs motifs ; composantes ;
+statistiques ; quotas manqués ; alertes ; liste de revue ; paramètres appliqués). Elle n'écrit
+aucun fichier, ne modifie aucune donnée et ne fusionne aucun lieu. Le prédicat de candidature est
+recompté avec les compteurs d'E5.5 : une divergence est une erreur. L'écriture de
+`catalogue.json` et `selection_report.json`, et la commande `enrich`, appartiennent à E5.7.
 
 ### D6. Provenance des valeurs
 Chaque valeur enrichie est un objet :
@@ -332,22 +393,28 @@ d'exécution : deux exécutions sur les mêmes entrées donnent les mêmes octet
   parameters: {bounds, target_total, quotas, max_share_per_category, group_caps, min_quality, ranking_weights},
   totals: {input, eligible, ineligible, excluded_by_decision, not_relevant, candidates,
            ambiguous_blocked, removed_by_food_cap, selected, target_reached},
-  by_category: [ {category, available, eligible, candidates, selected, min, target, max,
+  by_category: [ {category, input, eligible, not_relevant, excluded_by_decision, candidates,
+                  ambiguous_blocked, available, selected, removed_by_food_cap, min, target, max,
                   status: "ok" | "below_min" | "below_target" | "capped"} ],
-  groups: {food: {selected, share, cap}},
+  groups: {food: {categories, selected, share, cap, max_share}},
   tourism_relevance: {primary, secondary, service, not_relevant},
   impossible_quotas: [ {category, min, selected, candidates_available, reason} ],
-  unmet_targets: [ {category, target, selected, reason} ],
-  alerts: ["below_min_total", …],
+  unmet_targets: [ {category, target, selected, candidates_available, reason} ],
+  alerts: ["below_min_total" | "food_cap_below_min"],
+  components: [ {component_id, members, candidates, representatives, blocked: [ {place_id, kept} ], separated} ],
   exclusions: {ineligible: [ {place_id, reasons} ], by_decision: [ … ], not_relevant: [ … ],
                ambiguous_blocked: [ {place_id, component_id, kept} ], removed_by_food_cap: [ … ]},
+  rejected: [ {place_id, category, reason, reasons[], component_id} ],
   review_list: [ {place_id, category, name, reason: "secondary_relevance"} ],
   decisions: {applied: [ … ], unmatched: [ … ]},
   distributions: {quality, rank_score, osm_notoriety_proxy, hours_status, cost_origin, duration_origin},
   warnings: [ … ] }
 ```
 
-`by_category` liste toujours les 9 catégories, même avec 0 lieu sélectionné.
+`by_category` liste toujours les 9 catégories, même avec 0 lieu sélectionné. `parameters`
+reprend aussi `category_share_cap` (51), le plafond du groupe food (68), l'ordre de tri, les phases
+et `reason_priority`. E5.6 produit ce contenu (`SelectionResult.report_dict()`) ; E5.7 y ajoute
+`format_version`, `inputs`, `tourism_relevance`, `distributions` et `warnings`.
 
 Les compteurs `ineligible`, `not_relevant` et `excluded_by_decision` sont **distincts et peuvent se
 chevaucher** : un lieu peut être à la fois non éligible, `not_relevant` et exclu par décision.
@@ -357,7 +424,9 @@ décision : `{index, action, place_ids, reason, status, missing}`.
 
 ## Résultats de simulation
 Simulation en mémoire, sans écriture, sur la collecte `20261206T121825Z`, avec exactement les
-règles ci-dessus. Les chiffres définitifs seront ceux produits par E5.7 et reportés dans
+règles ci-dessus. Elle a été refaite avec l'implémentation E5.6 (`select_catalogue()`, décision
+Jemaa el-Fna d'E5.5) : les chiffres ci-dessous sont ceux qu'elle produit, déterministes et sans
+modification des entrées. Les chiffres définitifs seront ceux produits par E5.7 et reportés dans
 `docs/data-pipeline.md`.
 
 | Étape | Lieux |
@@ -393,12 +462,18 @@ alphabet latin (`osm:node/6475678439`, `osm:way/1223984851`) sont éligibles.
   remonte dans le classement). Plus grande catégorie : 45 (limite 51).
 - Pertinence des lieux sélectionnés : 62 `primary`, 40 `secondary` (liste de revue), 68 `service`.
 - Horaires des lieux sélectionnés : 86 `osm_parsed`, 84 `unknown`.
-- 5 lieux écartés parce qu'un autre membre de leur groupe ambigu est sélectionné (simulation par
-  groupe ; E5.6 recalcule ce chiffre par composante, D4.5).
+- Ambiguïtés : 18 groupes non résolus forment **15 composantes** ; 15 représentants (aucune
+  composante sans candidat) et **17 lieux bloqués** (`ambiguous_blocked` : tous les
+  non-représentants, 9 restaurants et 8 cafés). Une première simulation, par groupe et au moment
+  de la sélection, en comptait 5 ; la règle validée (D4.5) les compte tous, avant les quotas.
+- Motif principal des 653 lieux non retenus : `food_cap` 585, `target_reached` 46,
+  `ambiguous_blocked` 17, `not_eligible` 3, `decision_excluded` 2.
+- `impossible_quotas` : religious_site (1 sélectionné pour un minimum de 3, 1 candidat,
+  `not_enough_candidates`) ; `unmet_targets` et `alerts` vides.
 - Jemaa el-Fna apparaît une seule fois (place `way/1205420793`), avec le musée Jemaa el-Fna.
 - Contrôles vérifiés : minimums réalisables atteints, maximums et part de 30 % respectés,
-  plafond alimentaire respecté, au plus un membre par groupe ambigu, tous les lieux sélectionnés
-  éligibles et pertinents.
+  plafond alimentaire respecté, au plus un représentant par composante ambiguë, tous les lieux
+  sélectionnés éligibles et pertinents.
 
 **Scénario de rareté** (vérifie que l'objectif n'est pas forcé) : seuls les lieux `primary` et
 `service` sont candidats.
@@ -406,16 +481,20 @@ alphabet latin (`osm:node/6475678439`, `osm:way/1223984851`) sont éligibles.
 | Étape | Total | Touristiques | Restauration (restaurants + cafés) | Part alimentaire |
 |---|---|---|---|---|
 | Fin des trois phases, avant contrôle final | 139 | 71 | 68 (45 + 23) | 68 / 139 = 48,9 % |
-| Retraits du contrôle final | −21 | 0 | −21 (8 restaurants, 13 cafés) | |
-| Catalogue final | 118 | 71 | 47 (37 + 10) | 47 / 118 = 39,8 % |
+| Retraits du contrôle final | −21 | 0 | −21 (2 restaurants, 19 cafés) | |
+| Catalogue final | 118 | 71 | 47 (43 + 4) | 47 / 118 = 39,8 % |
 
 La sélection s'arrête à 139 lieux, faute de lieux touristiques admissibles. La restauration a
 atteint son plafond de 68, calculé sur l'objectif de 170. Le contrôle final retire les lieux de
 restauration les moins bien classés tant que la part dépasse 40 % du total réel. Il s'arrête à
 47 / 118 (47 ≤ 0,40 × 118 = 47,2), alors qu'un retrait de moins donnerait 48 / 119 = 40,3 %.
-Les minimums alimentaires restent atteints (restaurant 37 ≥ 20, cafe 10 ≥ 10). `impossible_quotas`
-signale religious_site (1/3), hammam_spa (0/3), garden_park (4/5) et souk_craft (1/8), et
-`target_reached` vaut `false`.
+Les cafés, moins bien classés, sont retirés les premiers : cafe passe à 4 lieux, sous son minimum
+de 10, ce que signale `impossible_quotas` (motif `food_cap`) avec l'alerte `food_cap_below_min`
+(le plafond prime sur les minimums). `impossible_quotas` signale aussi religious_site (1/3),
+hammam_spa (0/3), garden_park (4/5) et souk_craft (1/8), faute de candidats, et `target_reached`
+vaut `false`. La première version de cet ADR indiquait 8 restaurants et 13 cafés retirés
+(37 + 10) ; ces chiffres ne correspondent pas à la règle de retrait ci-dessus, appliquée par
+l'implémentation : les totaux (139, −21, 118, 47) sont inchangés.
 
 ## Limites connues
 - `osm_notoriety_proxy` mesure la documentation d'un lieu dans OSM et Wikidata, pas sa
@@ -469,9 +548,9 @@ signale religious_site (1/3), hammam_spa (0/3), garden_park (4/5) et souk_craft 
 6. Aucun lieu n'est pénalisé pour un nom non latin.
 7. `eligible` et `tourism_relevance` sont deux champs distincts, calculés selon D1 ; une décision
    humaine ne modifie pas `tourism_relevance` (l'exclusion est enregistrée à part en E5.5).
-8. Sélection : total ≤ 300 et ≤ objectif ; maximums et part de 30 % respectés ; restauration
-   ≤ 40 % du total final ; uniquement des candidats ; au plus un membre par composante ambiguë,
-   sauf lieux déclarés distincts par `keep_separate`.
+8. Sélection : total ≤ `target_total` (170, donc ≤ `max_total`) ; maximums et part de 30 %
+   respectés ; restauration ≤ 40 % du total final ; uniquement des candidats ; au plus un membre
+   par composante ambiguë, sauf lieux déclarés distincts par `keep_separate`.
 9. L'objectif n'est jamais forcé : un total inférieur donne `target_reached = false` ; chaque
    minimum impossible figure dans `impossible_quotas` (religious_site sur la collecte actuelle) ;
    sous 100 lieux, l'alerte `below_min_total` est levée.
@@ -496,7 +575,7 @@ Branche `feature/s3-e5-enrichissement-selection`, un commit local par sous-étap
 | E5.3 | Horaires supposés au format E4, séparés des horaires réels | `etl/enrich/hours.py`, `tests/unit/test_enrich_hours.py` | — |
 | E5.4 | Fiabilité, complétude, qualité, `osm_notoriety_proxy`, `tourism_relevance` | `etl/enrich/scoring.py`, `etl/enrich/relevance.py`, `tests/unit/test_enrich_scoring.py`, `tests/unit/test_enrich_relevance.py` | `etl/config/curation.yaml` (pondérations), `etl/settings.py`, `etl/cli.py` (résumé `config`), `tests/unit/test_etl_settings.py`, `tests/unit/test_etl_cli.py`, `docs/data-pipeline.md` (nom des pondérations), `docs/adr/006-enrichissement-selection.md` (statut et précisions) |
 | E5.5 | Décisions humaines et groupes ambigus | `etl/config/catalogue_decisions.yaml`, `etl/enrich/decisions.py`, `tests/unit/test_enrich_decisions.py` | `docs/adr/006-enrichissement-selection.md` (D4 précisée) ; `etl/settings.py` inchangé (chargeur dédié) |
-| E5.6 | Sélection (règle d'admission, phases, contrôle final, objectif non contraignant) | `etl/enrich/selection.py`, `tests/unit/test_enrich_selection.py` | `etl/config/curation.yaml` (objectif, quotas, `group_caps`), `etl/settings.py`, `tests/unit/test_etl_settings.py` |
+| E5.6 | Sélection (représentants, règle d'admission, phases, contrôle final, motifs, objectif plafond jamais forcé) ; étape pure, sans écriture | `etl/enrich/selection.py`, `tests/unit/test_enrich_selection.py` | `etl/config/curation.yaml` (objectif, quotas, `group_caps`), `etl/settings.py`, `tests/unit/test_etl_settings.py`, `docs/adr/006-enrichissement-selection.md` (précisions E5.6) |
 | E5.7 | Commande `enrich`, écriture des trois fichiers, documentation | `etl/enrich/service.py`, `etl/enrich/command.py`, `tests/unit/test_enrich_service.py`, `tests/unit/test_etl_cli_enrich.py` | `etl/cli.py`, `docs/data-pipeline.md` |
 
 Aucune sous-étape ne touche `app/`, `alembic/`, `mobile/`, les données E2 à E4 ni PostgreSQL.
