@@ -66,7 +66,7 @@ class RecommendationsScreen extends ConsumerWidget {
                   ),
                 ],
               ),
-              AsyncData(value: final List<Recommendation> list) when list.isEmpty =>
+              AsyncData(value: final RecommendationResult result) when result.items.isEmpty =>
                 const StateMessageView(
                   key: Key('no-recommendations'),
                   compact: true,
@@ -74,7 +74,7 @@ class RecommendationsScreen extends ConsumerWidget {
                   title: AppStrings.noRecommendations,
                   message: AppStrings.noRecommendationsMessage,
                 ),
-              AsyncData(value: final List<Recommendation> list) => _Results(list: list),
+              AsyncData(value: final RecommendationResult result) => _Results(result: result),
               _ => const SizedBox.shrink(),
             },
           ),
@@ -110,15 +110,18 @@ class _SimulatedNotice extends StatelessWidget {
 }
 
 class _Results extends ConsumerWidget {
-  const _Results({required this.list});
+  const _Results({required this.result});
 
-  final List<Recommendation> list;
+  final RecommendationResult result;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final itinerary = ref.watch(itineraryProvider);
     final controller = ref.read(itineraryProvider.notifier);
+    final list = result.items;
+    final plan = result.plan;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
 
     return Column(
       key: const Key('recommendation-results'),
@@ -127,9 +130,33 @@ class _Results extends ConsumerWidget {
         Text(AppStrings.recommendationsReady, style: theme.textTheme.titleLarge),
         const SizedBox(height: 4),
         Text(
-          AppStrings.resultsCount(list.length),
-          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          '${AppStrings.resultsCount(list.length)} · ${plan.length} dans votre programme',
+          style: muted,
         ),
+        const SizedBox(height: 6),
+        Row(
+          key: const Key('recommendation-method'),
+          children: [
+            Icon(
+              result.method == RecommendationMethod.semantic ? Icons.auto_awesome : Icons.tune,
+              size: 16,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(width: 6),
+            Expanded(child: Text('Classement : ${result.method.label}', style: muted)),
+          ],
+        ),
+        for (final warning in result.warnings) ...[
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.info_outline, size: 16, color: AppColors.ochre),
+              const SizedBox(width: 6),
+              Expanded(child: Text(warning, style: muted)),
+            ],
+          ),
+        ],
         const SizedBox(height: 12),
         for (final (index, item) in list.indexed) ...[
           FadeSlideIn(
@@ -153,6 +180,17 @@ class _Results extends ConsumerWidget {
                     ),
                   ),
                 ),
+                if (item.inPlan)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                    child: Text(
+                      'Dans votre programme (budget et temps respectés)',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                   child: Text(
@@ -170,7 +208,7 @@ class _Results extends ConsumerWidget {
         OutlinedButton.icon(
           key: const Key('add-all-recommendations'),
           onPressed: () {
-            controller.addAll(list.map((item) => item.place.id));
+            controller.addAll((plan.isEmpty ? list : plan).map((item) => item.place.id));
             final router = GoRouter.of(context);
             ScaffoldMessenger.of(context)
               ..hideCurrentSnackBar()

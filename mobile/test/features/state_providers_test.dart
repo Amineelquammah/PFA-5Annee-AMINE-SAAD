@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:marrakech_tourisme/data/repositories/place_repository.dart';
 import 'package:marrakech_tourisme/data/local/marrakech_places.dart';
 import 'package:marrakech_tourisme/data/models/place.dart';
 import 'package:marrakech_tourisme/data/models/sourced_value.dart';
@@ -55,7 +56,9 @@ void main() {
     });
 
     test('la synthèse additionne coûts et durées et signale les estimations', () async {
-      final container = ProviderContainer();
+      final container = ProviderContainer(
+        overrides: [placeRepositoryProvider.overrideWith((ref) => const LocalPlaceRepository())],
+      );
       addTearDown(container.dispose);
       container.read(itineraryProvider.notifier)
         ..add('palais-bahia')

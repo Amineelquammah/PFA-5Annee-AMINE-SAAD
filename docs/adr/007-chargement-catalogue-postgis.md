@@ -1,7 +1,8 @@
 # ADR 007 : chargement du catalogue dans PostgreSQL/PostGIS (E6)
 
-**Statut :** accepté (semaine 3, étape E6.0). Aucune décision n'est encore implémentée : la mise
-en œuvre commence avec E6.1.
+**Statut :** accepté (semaine 3, étape E6.0) et **implémenté** (E6.1 à E6.5). La base `tourisme`
+est migrée en `de869bf5c517` et contient le catalogue de la collecte `20261206T121825Z` depuis le
+2026-12-21 (`catalogue_loads` n° 1, 170 lieux actifs) ; voir section 8, « Résultat d'E6.5 ».
 
 Conventions de ce document : **Fait** = vérifié dans le code, la base ou les fichiers publiés
 (collecte `20261206T121825Z`) ; **Décision** = choix arrêté par cet ADR, qui suit son cycle de
@@ -151,11 +152,15 @@ divergence n'est possible tant que seul le chargeur écrit (voir risques).
 
 ### D4. Chargement : UPSERT par `place_id` et désactivation
 **Décision**, dans **une seule transaction** :
-1. `pg_advisory_xact_lock(<clé constante du chargeur>)`, **première instruction de la
+1. `pg_advisory_xact_lock(<clé constante du chargeur>)` (`LOAD_LOCK_KEY`, amendement E6.3, A ;
+   transaction en READ COMMITTED, B), **première instruction de la
    transaction**, avant le contrôle d'idempotence (lecture de `catalogue_loads`) et avant toute
    écriture : un second chargement attend la fin du premier, puis voit son résultat ; le verrou
    est libéré au commit ou au rollback ;
 2. contrôle d'idempotence (ci-dessous) ; si le catalogue est déjà chargé, fin sans écriture ;
+   - immédiatement après, refus du chargement si un `place_id` du catalogue correspond à un lieu
+     existant de source `manual` (amendement E6.3, G) ; ce contrôle intervient **avant toute
+     écriture** : catégories (étape 3), `catalogue_loads` (étape 4) et lieux (étape 5) ;
 3. upsert des 9 catégories par `code` (jamais de suppression : RESTRICT) ;
 4. insertion d'une ligne `catalogue_loads` (empreintes, `run_id`, `places_count`, compteurs à 0)
    et récupération de son `id` (`INSERT … RETURNING id`) ;
@@ -163,10 +168,12 @@ divergence n'est possible tant que seul le chargeur écrit (voir risques).
    `catalogue_load_id` = l'`id` obtenu à l'étape 4 : `id` du lieu inchangé, toutes les colonnes et
    `enriched` remplacées, `is_active = true` (réactivation d'un lieu qui réapparaît : même ligne,
    même `id`) ;
-6. lieux actifs absents du catalogue : `is_active = false`, `rank`, `rank_in_category` et `phase`
-   à `NULL` (ils ne font plus partie de la sélection) ; ils **conservent leur ancien
-   `catalogue_load_id`** (dernier chargement où ils figuraient) et leurs autres colonnes ; aucune
-   suppression, les itinéraires restent valides ;
+6. lieux actifs **de source `osm`** absents du catalogue (amendement E6.3, E :
+   `source = 'osm' AND is_active AND place_id <> ALL(:ids)`) : `is_active = false`, `rank`,
+   `rank_in_category` et `phase` à `NULL` (ils ne font plus partie de la sélection) ; ils
+   **conservent leur ancien `catalogue_load_id`** (dernier chargement où ils figuraient) et leurs
+   autres colonnes ; aucune suppression, les itinéraires restent valides. Les lieux de source
+   `manual` ne sont **jamais** désactivés par un chargement du catalogue OSM ;
 7. mise à jour des compteurs de la ligne `catalogue_loads` (`inserted`, `updated`,
    `reactivated`, `deactivated`, définis ci-dessous) ;
 8. commit.
@@ -190,7 +197,8 @@ l'unicité de `place_id` (`uq_pois_place_id`), qui reste une contrainte **non di
 contrainte différée ne peut pas servir d'arbitre à `ON CONFLICT`) ; `uq_pois_rank` n'est jamais
 utilisée comme arbitre.
 
-**Catalogue déjà chargé** : si `catalogue_sha256` est celui du **dernier** chargement réussi, le
+**Catalogue déjà chargé** : si `catalogue_sha256` est celui du **dernier** chargement réussi
+(ligne de `catalogue_loads` d'`id` le plus grand, amendement E6.3, C), le
 chargeur ne modifie rien, n'ajoute **aucune** ligne à `catalogue_loads` et le signale (« déjà
 chargé »). Le verrou étant pris avant ce contrôle, deux chargements simultanés du même catalogue
 donnent un chargement et un « déjà chargé », jamais deux lignes. Si c'est celui d'un chargement plus
@@ -209,7 +217,8 @@ sera envisagé que si une écriture hors chargeur apparaît.
   valeurs n'ont pas changé) ;
 - `reactivated` : `place_id` présent **et inactif** avant le chargement (ligne réécrite et
   réactivée) ; il n'est **pas** compté aussi dans `updated` ;
-- `deactivated` : lieu actif avant le chargement et absent du catalogue (étape 6).
+- `deactivated` : lieu **de source `osm`**, actif avant le chargement et absent du catalogue
+  (étape 6, amendement E6.3, E) ; un lieu `manual` n'est jamais compté.
 
 Invariant contrôlé avant le commit : `inserted + updated + reactivated = places_count` (nombre
 de lieux du catalogue) ; sinon la transaction est annulée.
@@ -350,6 +359,170 @@ la session synchrone suffisent à B1. B1 traitera `GET /api/v1/categories`, `GET
 l'ADR 006) et l'attribution ODbL. L'application mobile (6 catégories sur 9) sera alignée à ce
 moment.
 
+### Décisions complémentaires d'E6.2 (amendement E6.2)
+Ces quatre décisions précisent la mise en œuvre du lecteur et de la conversion (E6.2 :
+`reader.py`, `mapping.py`) sur des points que les décisions D1 à D10 et la section 6 ne
+fixaient pas. Elles n'en modifient aucune.
+
+**D-A. Résolution de `latest`**. **Décision** : `latest` sélectionne la collecte la plus récente
+qui dispose d'une publication `enriched/` **complète** (les trois fichiers présents), comme le
+prévoit la section 6 (étape 1). Une collecte plus récente dont la publication est incomplète
+(par exemple interrompue pendant le remplacement, `enriched/` absent et `.enriched.previous/`
+présent) est **ignorée**. Le refus de l'étape 2 (`.enriched.staging/` ou `.enriched.previous/`
+présent) porte **uniquement** sur la collecte retenue, explicite ou résolue par `latest` ; il
+n'est pas étendu aux autres collectes. La collecte retenue est toujours une publication
+complète, dont la chaîne d'empreintes est vérifiée (D9).
+
+**D-B. Lecture et conversion des nombres**. **Décision** :
+- le JSON est lu sans conversion des nombres ; `enriched` conserve les nombres tels qu'ils
+  figurent dans le JSON source (D3, enregistrement à l'identique) ;
+- les colonnes `NUMERIC` sont alimentées par `Decimal(repr(x))` : E5 écrit des scores arrondis
+  à 6 décimales (`float` d'un `Decimal`, ou entier si la valeur est entière) et `repr` restitue
+  leur écriture décimale exacte ;
+- `NaN`, `Infinity` et `-Infinity` sont refusés, où qu'ils apparaissent ;
+- aucune valeur n'est arrondie ni tronquée : un nombre qui ne respecte pas la précision attendue
+  est un refus ; précision maximale : 6 décimales pour `scores.quality`, `scores.rank_score` et
+  `scores.osm_notoriety_proxy.score` (D6, `NUMERIC(7,6)`), 2 décimales pour
+  `values.cost_mad.value` (`NUMERIC(8,2)`) ;
+- `values.visit_duration_min.value`, `selection.rank` et `selection.rank_in_category` doivent
+  être des entiers JSON stricts (un booléen ou un nombre à virgule, même `60.0`, est refusé) ;
+- plages et types : ceux de cet ADR et des modèles, contrôlés avant toute écriture : scores
+  dans [0, 1] (D6), coût ≥ 0 et représentable en `NUMERIC(8,2)`, durée > 0, rangs > 0 (section
+  5) ; une valeur `missing` reste `NULL`, avec son origine `NULL`.
+
+**D-C. Configuration `categories.yaml`**. **Décision**, pour la vérification de D9 :
+1. `categories.yaml` est lu **une seule fois**, en octets ;
+2. son SHA-256 est calculé sur ces octets et comparé à `categories_sha256` (D9) ;
+3. `CategoriesConfig` est revalidée à partir de **ces mêmes octets** ;
+4. le résultat est comparé à la configuration reçue par le chargeur (chargée au démarrage de la
+   commande) ; s'ils diffèrent, le fichier a changé depuis son chargement et le chargement est
+   **refusé**.
+
+Ainsi l'empreinte vérifiée, les catégories écrites en base (D9) et les replis utilisés par D8
+proviennent exactement du même contenu. Même principe qu'E5.7 (`snapshot_config`,
+`verify_config`, `etl/enrich/service.py`).
+
+**D-D. Coordonnées**. **Décision** : `mapping.py` fournit `lon` et `lat` comme nombres, repris de
+`coordinates` ; E6.3 construit la géométrie avec `ST_SetSRID(ST_MakePoint(lon, lat), 4326)`
+(section 5). E6.2 n'a aucune dépendance à PostGIS (ni fonction spatiale, ni connexion) et reste
+testable sans base (section 9).
+
+### Décisions complémentaires d'E6.3 (amendement E6.3)
+Ces décisions précisent la mise en œuvre du service transactionnel (E6.3 : `service.py`). A à D
+et F complètent D4 et la section 5 sans les modifier ; **E restreint explicitement D4** (étape 6
+et compteur `deactivated`, amendés à leur place) ; **G ajoute un refus à D4** (après l'étape 2,
+inséré à sa place).
+
+**A. Verrou consultatif**. **Décision** : la clé de `pg_advisory_xact_lock` (D4, étape 1) est la
+constante entière littérale 64 bits `LOAD_LOCK_KEY = 0x5046_4145_3600_0007`, nommée et commentée
+dans `service.py`. Elle est **réservée au chargeur du catalogue** : aucun autre verrou de
+l'application ne doit l'utiliser (vérifié : aucun autre verrou consultatif n'existe dans le
+dépôt). Elle n'est jamais calculée à l'exécution (pas de `hashtext()`, fonction interne de
+PostgreSQL).
+
+**B. Isolation**. **Décision** : la transaction du chargeur est configurée **explicitement** en
+`READ COMMITTED`. C'est la condition de D4 (« un second chargement attend la fin du premier, puis
+voit son résultat ») : en READ COMMITTED, chaque instruction prend un nouvel instantané, si bien
+que le contrôle d'idempotence, exécuté après l'obtention du verrou, voit la ligne
+`catalogue_loads` validée par le premier chargement. En `REPEATABLE READ`, l'instantané serait
+celui de la prise du verrou et le second chargement ne la verrait pas.
+
+**C. Dernier chargement réussi**. **Décision** : il est déterminé par
+`ORDER BY id DESC LIMIT 1` sur `catalogue_loads`. Les chargements étant sérialisés par le verrou,
+l'ordre des `id` est celui des COMMIT. `loaded_at` (`now()`, heure de **début** de transaction)
+n'est pas le critère.
+
+**D. UPSERT**. **Décision** : les UPSERT de `pois` (D4, étape 5) et de `categories` (étape 3)
+fixent explicitement `updated_at = now()` (`onupdate` de SQLAlchemy ne s'applique pas à
+`ON CONFLICT … DO UPDATE`) ; la désactivation (étape 6) le fixe aussi. Sont **préservés** :
+`id`, `created_at`, et pour `pois` `popularity_score`, `embedding` et `curation_status` (non
+alimentés en E6, D5). Toutes les autres colonnes produites par la conversion (E6.2) sont
+remplacées, conformément à D4.
+
+**E. Portée de la désactivation** (amende D4, étape 6 et compteur `deactivated`).
+**Décision** : seuls les lieux actifs **de source `osm`** absents du catalogue sont désactivés,
+avec la condition `source = 'osm' AND is_active AND place_id <> ALL(:ids)` ; `deactivated` ne
+compte que ces lieux. Les lieux de source `manual` ne sont **jamais** désactivés par un
+chargement du catalogue OSM. **Limitation future** : un lieu `manual` actif porte un rang
+(`ck_pois_selection_state`), que le chargement ne libère pas ; il peut entrer en conflit avec un
+rang du catalogue sur `uq_pois_rank` (échec au COMMIT, transaction annulée). Ces contraintes
+seront réexaminées avec la future saisie manuelle (D2, section 5) ; elles ne sont **pas**
+modifiées en E6.3. Aucun lieu `manual` n'existe aujourd'hui.
+
+**F. Réinitialisation volontaire d'un chargement**. **Décision** : opération manuelle, hors
+chargeur, décrite en section 5 : dans une seule transaction, acquisition du verrou
+`LOAD_LOCK_KEY` (A) avant toute suppression, puis suppression des lignes de `pois`, puis de
+`catalogue_loads`, puis COMMIT ; elle supprime l'historique des chargements ; elle est refusée
+(`ON DELETE RESTRICT`) tant que des itinéraires référencent des lieux, auquel cas toute la
+transaction est annulée, et ne supprime jamais d'itinéraire ; aucun paramètre `--force` (D4).
+
+**G. Lieu manuel portant un `place_id` du catalogue** (amende D4, après l'étape 2). La réservation
+du préfixe `manual:` ne vaut que dans un sens (D2) : rien n'interdit à un lieu `manual` d'avoir un
+`place_id` de la forme `osm:…`. Sans contrôle, l'UPSERT de l'étape 5 écraserait ce lieu, le
+passerait en source `osm` et le compterait dans `updated`, alors qu'E soustrait les lieux
+`manual` au chargement du catalogue OSM. **Décision** : sous le verrou,
+**immédiatement après le contrôle d'idempotence** (D4, étape 2) et **avant toute écriture**
+(catégories, `catalogue_loads`, lieux : étapes 3 à 5), le chargeur recherche les lieux de source
+`manual` dont le `place_id` figure dans le catalogue ; s'il en existe, le
+chargement est **refusé** par une erreur explicite (`LoadError`) qui cite ces `place_id`, et la
+transaction est entièrement annulée (aucune catégorie, aucune ligne `catalogue_loads`, aucun lieu
+écrit). Aucun lieu `manual` n'existe aujourd'hui ; la règle d'identification des lieux manuels
+reste reportée (D2).
+
+### Décisions complémentaires d'E6.4 (amendement E6.4)
+Ces décisions précisent la commande `python -m etl load` (E6.4 : `command.py`, `etl/cli.py`).
+Elles ne modifient ni D1 à D10, ni les décisions d'E6.2 et d'E6.3, ni le service, le lecteur, la
+conversion, les modèles ou les migrations ; **E4-5 ajuste la section 7** (interface de
+`command.py`, amendée à sa place).
+
+**E4-1. Catalogue déjà chargé**. **Décision** : code de sortie **0**. Ce n'est pas une erreur
+(D4) : le résumé indique « déjà chargé », le numéro du dernier chargement et l'absence
+d'écriture. Codes de la commande : 0 chargé ou déjà chargé ; 1 configuration invalide,
+publication introuvable ou invalide, conversion impossible, échec du chargement (transaction
+annulée) ou erreur de base de données (E4-6) ; 2 commande mal utilisée (argparse).
+
+**E4-2. Base cible dans le résumé**. **Décision** : le résumé affiche la base visée sous la forme
+`Base : tourisme_test (db:5432)` : nom de la base, hôte et port tirés de la même URL que celle
+du chargement (`Settings.database_url`) ; port omis s'il ne figure pas dans l'URL. L'utilisateur,
+le mot de passe et l'URL complète ne sont **jamais** affichés, ni sur stdout ni sur stderr.
+
+**E4-3. Choix de la base**. **Décision** : aucune option `--database-url` ; la base est celle de
+`DATABASE_URL` (`Settings.database_url`), comme prévu en section 7. Les tests redirigent cette
+valeur vers `tourisme_test` et échouent si elle désigne encore la base de `DATABASE_URL`.
+
+**E4-4. Tests de la commande**. **Décision** : un seul fichier,
+`tests/integration/test_etl_cli_load.py` (section 8 : « ou intégration »), car les cas de succès
+exigent une base. Base `tourisme_test` exclusivement ; aucun test ne lance la commande dans un
+sous-processus, qui hériterait de `DATABASE_URL`.
+
+**E4-5. Import différé**. **Décision** : `etl/cli.py` n'importe **pas** `etl.load.command` au
+démarrage. La sous-commande `load` est déclarée dans `etl/cli.py` (aide, `--run RUN_ID|latest`,
+`--config-dir` commun) et son handler importe `etl.load.command` au moment de l'appel. Ainsi
+`python -m etl config`, `extract`, `transform`, `hours` et `enrich` n'importent ni SQLAlchemy, ni
+`app.core.database` (dont l'import crée un moteur à partir de `DATABASE_URL`), et restent
+indépendantes de la configuration de la base. Conséquence sur la section 7 : `command.py` expose
+`run_load_command` et `format_load_report`, sans `add_load_arguments` (l'argument est déclaré
+dans `etl/cli.py`, faute de quoi `command.py` serait importé au démarrage).
+
+**E4-6. Erreurs de base de données hors `LoadError`**. **Décision** : `LoadInputError`,
+`LoadMappingError` et `LoadError` sont affichées sur stderr (`Erreur : …`), code 1. Une
+`SQLAlchemyError` qui sort de `run_load` sans avoir été convertie en `LoadError` (par exemple une
+URL de base mal formée ou un pilote introuvable, à la création du moteur) est aussi interceptée par
+la commande : message concis sur stderr (`Erreur : base de données : …`, première ligne de
+l'erreur, sans l'URL), **sans trace**, code 1. Toute autre exception n'est **pas** interceptée :
+un bogue inattendu reste visible avec sa trace. Le service n'est pas modifié.
+
+*Précision de mise en œuvre (E6.4, constatée en E6.5 ; la décision est inchangée).* Avant
+d'appeler le service, la commande analyse `DATABASE_URL` : une URL mal formée donne le message
+fixe `Erreur : base de données : DATABASE_URL mal formée`, sans reprendre la valeur. Les messages
+de `LoadError` et de `SQLAlchemyError` passent ensuite par un masquage : l'URL complète, le mot de
+passe et le nom d'utilisateur (mot entier seulement) sont remplacés avant affichage. Limite
+connue : le mot de passe est remplacé partout où il apparaît, y compris à l'intérieur d'un autre
+mot, ce qui peut altérer un message sans rien révéler.
+
+**Essai manuel**. **Décision** : aucun chargement réel en E6.4 ; le premier chargement d'une base
+autre que `tourisme_test` est celui d'E6.5 (section 8).
+
 ## 5. Modèle relationnel cible (migration n° 2)
 **`categories`** : inchangée, sauf la structure documentée de `default_opening_hours` (D8).
 
@@ -392,7 +565,11 @@ ensemble pour un lieu actif, et toutes à `NULL` pour un lieu désactivé :
 `(is_active AND rank IS NOT NULL AND rank_in_category IS NOT NULL AND phase IS NOT NULL)
 OR (NOT is_active AND rank IS NULL AND rank_in_category IS NULL AND phase IS NULL)`.
 Conséquence : un futur lieu `manual` actif hors sélection (D2, génération reportée) exigera de
-revoir cette contrainte.
+revoir cette contrainte. De même, un lieu `manual` actif porte un rang, que le chargement du
+catalogue ne libère pas (il ne désactive que les lieux `osm`, amendement E6.3, E) : ce rang peut
+entrer en conflit avec un rang du catalogue sur `uq_pois_rank`, et le chargement échouerait au
+COMMIT. Ces contraintes seront réexaminées avec la future saisie manuelle ; elles ne sont pas
+modifiées en E6.
 
 **Unicité du rang** (`uq_pois_rank`) : contrainte `UNIQUE (rank) DEFERRABLE INITIALLY DEFERRED`,
 vérifiée au COMMIT (voir D4). Elle remplace l'index unique partiel `rank WHERE is_active` envisagé
@@ -440,6 +617,24 @@ Toutes les énumérations suivent ADR 004 (`str_enum`, VARCHAR + CHECK).
   supprimées. Pour redescendre une base chargée, il faut d'abord vider `pois` volontairement
   (opération hors migration) ; les données restent rechargeables depuis le catalogue.
 
+**Réinitialisation volontaire d'un chargement** (amendement E6.3, F) : opération manuelle, hors
+migration et hors chargeur, qui supprime les lignes de `pois` **puis** celles de
+`catalogue_loads`, dans **une seule transaction** :
+1. `pg_advisory_xact_lock(LOAD_LOCK_KEY)`, le même verrou que le chargeur (amendement E6.3, A),
+   **avant toute suppression** : réinitialisations et chargements concurrents sont sérialisés ;
+2. suppression des lignes de `pois` ;
+3. suppression des lignes de `catalogue_loads` ;
+4. COMMIT.
+
+Si `ON DELETE RESTRICT` empêche une suppression à cause d'un itinéraire, **toute** la
+transaction est annulée. Les deux tables sont vidées ensemble : vider
+`pois` seul laisserait la dernière empreinte dans `catalogue_loads`, et le chargeur répondrait
+« déjà chargé » sans rien recharger (D4). Cette procédure **supprime l'historique des
+chargements**. Elle est **refusée** tant que des itinéraires référencent des lieux
+(`itinerary_stops.poi_id`, `ON DELETE RESTRICT`) : la transaction échoue et rien n'est supprimé ;
+les itinéraires ne sont **jamais** supprimés par cette procédure. Aucun paramètre `--force`
+n'existe (D4). `categories` n'est pas concernée.
+
 ## 6. Stratégie de chargement
 1. Résolution de la collecte : `--run RUN_ID|latest`. **Décision** : `latest` désigne la plus
    récente collecte disposant d'une publication `enriched/` complète (les trois fichiers
@@ -472,7 +667,8 @@ backend/etl/load/
 ├── mapping.py   enregistrement du catalogue -> valeurs de colonnes (pur, sans base)
 ├── service.py   run_load(config, *, run="latest", processed_dir=None, database_url=None)
 │                transaction, verrou, upsert, désactivation, catalogue_loads
-└── command.py   add_load_arguments, run_load_command ; codes 0, 1, 2
+└── command.py   run_load_command, format_load_report ; codes 0, 1, 2
+                 (importé par etl/cli.py à l'appel seulement, amendement E6.4, E4-5)
 ```
 Commande : `python -m etl load [--run RUN_ID|latest] [--config-dir DOSSIER]`, enregistrée dans
 `etl/cli.py`. Le chargeur réutilise `app.models` (une seule définition du schéma, sous Alembic) et
@@ -540,6 +736,22 @@ de `conftest.py` (arrêt si `TEST_DATABASE_URL` = `DATABASE_URL`) est conservé.
 - **Manuel (E6.5)** : chargement réel, 170 lieux actifs, comptes par catégorie égaux au
   rapport, second chargement « déjà chargé ».
 
+**Résultat d'E6.5** (2026-12-21, base `tourisme`). Chaque étape a été autorisée séparément :
+1. contrôles en lecture seule : publication `20261206T121825Z` acceptée sans connexion
+   (empreintes `dc5a759b…`, `0360579d…`, `8312960e…`), base en `77e63fbd415c` et vide ;
+   `pytest -q` (1 431 réussis) sans aucune écriture dans `tourisme` ;
+2. sauvegarde `pg_dump -Fc` hors du dépôt, vérifiée avec `pg_restore --list` ;
+3. `alembic upgrade de869bf5c517` (révision explicite) : schéma de la section 5 vérifié
+   (`catalogue_loads`, `place_id`, `enriched`, `address` en `JSONB`, `data_quality` en
+   `NUMERIC(7,6)`, `uq_pois_rank` différée, index), tables vides, extensions inchangées ;
+4. `python -m etl load --run 20261206T121825Z` : `catalogue_loads` n° 1, 170 insérés, 0 mis à
+   jour, 0 réactivé, 0 désactivé ; 9 catégories ; comptes par catégorie et phases (75 / 80 / 15)
+   égaux au rapport de sélection ; rangs 1 à 170 ; coordonnées des 170 lieux égales au JSON ;
+5. second chargement : « déjà chargé », code 0, contenu des tables identique (empreinte de
+   toutes les lignes) et aucun compteur d'écriture modifié ;
+6. `ST_DWithin`, emprise et filtre par catégorie : plans d'exécution sur `idx_pois_geom` et
+   `ix_pois_category_id`.
+
 ## 9. Découpage E6
 | # | Objectif | Fichiers | Dépend de | Critères d'acceptation |
 |---|---|---|---|---|
@@ -548,7 +760,7 @@ de `conftest.py` (arrêt si `TEST_DATABASE_URL` = `DATABASE_URL`) est conservé.
 | E6.2 | Lecteur et conversion | `etl/load/reader.py`, `mapping.py`, utilitaire de catalogue de test, tests unitaires | E6.0 | Contrôles et conversion testés sans base |
 | E6.3 | Service transactionnel | `etl/load/service.py`, tests d'intégration | E6.1, E6.2 | Idempotence sans doublon dans `catalogue_loads`, rollback, désactivation/réactivation avec `id` conservés, catalogue antérieur avec rangs réattribués, chargements concurrents, itinéraires préservés |
 | E6.4 | Commande `etl load` | `etl/load/command.py`, `etl/cli.py`, tests CLI | E6.3 | Codes 0/1/2, résumé, erreurs sur stderr |
-| E6.5 | Chargement réel et documentation | `docs/data-pipeline.md`, ADR 007 (statut) | E6.4 | 170 lieux actifs, second chargement sans écriture, requêtes spatiales vérifiées |
+| E6.5 | Chargement réel et documentation | `docs/data-pipeline.md`, ADR 007 (statut), `README.md` | E6.4 | 170 lieux actifs, second chargement sans écriture, requêtes spatiales vérifiées (atteints le 2026-12-21, section 8) |
 
 Validation commune : `pytest -q`, `ruff check .`, `ruff format --check .` dans le conteneur `api`.
 

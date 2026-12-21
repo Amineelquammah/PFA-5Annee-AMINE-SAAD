@@ -1,21 +1,35 @@
 import 'sourced_value.dart';
 
-/// Catégories de lieux proposées dans l'application.
+/// Catégories de lieux, alignées sur les 9 catégories du backend (`categories.code`).
 enum PlaceCategory {
-  monument('Monuments', 'Monument'),
-  museum('Musées', 'Musée'),
-  garden('Jardins', 'Jardin'),
-  souk('Souks', 'Souk'),
-  restaurant('Restaurants', 'Restaurant'),
-  cafe('Cafés', 'Café');
+  monument('monument', 'Monuments', 'Monument'),
+  museum('museum', 'Musées', 'Musée'),
+  garden('garden_park', 'Jardins', 'Jardin'),
+  souk('souk_craft', 'Souks', 'Souk'),
+  restaurant('restaurant', 'Restaurants', 'Restaurant'),
+  cafe('cafe', 'Cafés', 'Café'),
+  hammam('hammam_spa', 'Hammams', 'Hammam'),
+  viewpoint('square_viewpoint', 'Places et vues', 'Place ou point de vue'),
+  religious('religious_site', 'Sites religieux', 'Site religieux');
 
-  const PlaceCategory(this.pluralLabel, this.label);
+  const PlaceCategory(this.code, this.pluralLabel, this.label);
+
+  /// Code de la catégorie côté backend (ex. `garden_park`).
+  final String code;
 
   /// Libellé d'un filtre ou d'une section (« Musées »).
   final String pluralLabel;
 
   /// Libellé d'un lieu (« Musée »).
   final String label;
+
+  /// Catégorie correspondant à un code du backend ; `null` si inconnue.
+  static PlaceCategory? fromCode(String code) {
+    for (final category in values) {
+      if (category.code == code) return category;
+    }
+    return null;
+  }
 }
 
 /// Coordonnées géographiques (WGS 84), indépendantes de toute bibliothèque de carte.
@@ -52,6 +66,10 @@ class Place {
     this.visitDuration,
     this.openingHours,
     this.isPopular = false,
+    this.rank,
+    this.website,
+    this.phone,
+    this.cuisine,
   });
 
   /// Identifiant stable du catalogue local.
@@ -71,4 +89,12 @@ class Place {
 
   /// Lieu mis en avant sur l'accueil (notoriété, pas une note d'utilisateurs).
   final bool isPopular;
+
+  /// Rang de sélection du catalogue (1 = meilleur score de sélection).
+  final int? rank;
+  final String? website;
+  final String? phone;
+
+  /// Cuisine OSM (`moroccan`, `italian`…), pour les restaurants et cafés.
+  final String? cuisine;
 }

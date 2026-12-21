@@ -1,23 +1,92 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/utils/formatters.dart';
+import '../api/api_client.dart';
+import '../api/api_exception.dart';
 import '../models/place.dart';
+import '../models/place_json.dart';
 import '../models/sourced_value.dart';
 import '../models/user_preferences.dart';
 import '../repositories/place_repository.dart';
 
 /// Calcul des recommandations à partir des préférences du visiteur.
 ///
-/// Deux implémentations sont prévues :
-/// - [LocalRecommendationService] (actuelle) : **simulation locale**, règles
-///   simples sur le catalogue de démonstration ;
-/// - un futur service fondé sur `ApiClient`, à écrire quand le backend
-///   exposera un endpoint de recommandations (il n'en existe aucun aujourd'hui).
+/// - [ApiRecommendationService] (par défaut) : `POST /api/v1/recommendations`, IA sémantique du
+///   backend (Sentence Transformers), score hybride et contraintes de budget et de temps ;
+/// - [LocalRecommendationService] : simulation locale (tests, démonstration hors ligne).
 abstract interface class RecommendationService {
   /// Vrai si les résultats sont simulés localement (affiché à l'utilisateur).
   bool get isSimulated;
 
-  Future<List<Recommendation>> recommend(UserPreferences preferences);
+  Future<RecommendationResult> recommend(UserPreferences preferences);
+}
+
+/// Recommandations du backend (schémas `backend/app/schemas/recommendation.py`).
+class ApiRecommendationService implements RecommendationService {
+  const ApiRecommendationService(this._api);
+
+  final ApiClient _api;
+
+  /// Le premier appel charge le modèle d'IA côté serveur (quelques secondes).
+  static const timeout = Duration(seconds: 30);
+  static const limit = 20;
+
+  @override
+  bool get isSimulated => false;
+
+  static Map<String, Object?> requestBody(UserPreferences preferences) {
+    final interests = preferences.interests.trim();
+    return {
+      if (interests.isNotEmpty)
+        'interests': interests.length > UserPreferences.maxInterestsLength
+            ? interests.substring(0, UserPreferences.maxInterestsLength)
+            : interests,
+      'categories': [for (final category in preferences.categories) category.code],
+      'budget_mad': preferences.budgetMad,
+      'available_minutes': preferences.availableMinutes,
+      'pace': preferences.pace.name,
+      'prefer_popular': preferences.preferPopular,
+      'known_hours_only': preferences.knownHoursOnly,
+      'limit': limit,
+    };
+  }
+
+  @override
+  Future<RecommendationResult> recommend(UserPreferences preferences) async {
+    final response = await _api.postJson(
+      '/api/v1/recommendations',
+      requestBody(preferences),
+      timeout: timeout,
+    );
+    return parse(response.body);
+  }
+
+  static RecommendationResult parse(Map<String, dynamic> body) {
+    try {
+      final method = switch (body['method']) {
+        'semantic' => RecommendationMethod.semantic,
+        'keyword' => RecommendationMethod.keyword,
+        'popularity' => RecommendationMethod.popularity,
+        final other => throw InvalidResponseException('Méthode inconnue : $other'),
+      };
+      return RecommendationResult(
+        method: method,
+        warnings: (body['warnings'] as List<dynamic>).cast<String>(),
+        items: [
+          for (final item in (body['items'] as List<dynamic>).cast<Map<String, dynamic>>())
+            Recommendation(
+              place: PlaceJson.fromJson(item['place'] as Map<String, dynamic>),
+              score: (item['score'] as num).toDouble(),
+              reasons: (item['reasons'] as List<dynamic>).cast<String>(),
+              inPlan: item['in_plan'] as bool,
+              similarity: (item['semantic_similarity'] as num?)?.toDouble(),
+            ),
+        ],
+      );
+    } on TypeError catch (error) {
+      throw InvalidResponseException('Recommandations mal formées : $error');
+    }
+  }
 }
 
 /// Simulation locale : filtre, note puis sélectionne les lieux dans la limite
@@ -42,7 +111,7 @@ class LocalRecommendationService implements RecommendationService {
   bool get isSimulated => true;
 
   @override
-  Future<List<Recommendation>> recommend(UserPreferences preferences) async {
+  Future<RecommendationResult> recommend(UserPreferences preferences) async {
     final places = await _places.fetchPlaces();
     final wanted = preferences.categories;
 
@@ -66,7 +135,7 @@ class LocalRecommendationService implements RecommendationService {
       timeLeft -= duration;
       selected.add(candidate);
     }
-    return selected;
+    return RecommendationResult(items: selected, method: RecommendationMethod.local);
   }
 
   Recommendation _score(Place place, UserPreferences preferences) {
@@ -108,5 +177,5 @@ class LocalRecommendationService implements RecommendationService {
 }
 
 final recommendationServiceProvider = Provider<RecommendationService>(
-  (ref) => LocalRecommendationService(ref.watch(placeRepositoryProvider)),
+  (ref) => ApiRecommendationService(ref.watch(apiClientProvider)),
 );

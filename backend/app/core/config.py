@@ -21,6 +21,19 @@ class Settings(BaseSettings):
     # Liste JSON dans l'environnement, ex. CORS_ORIGINS='["http://localhost:3000"]'
     cors_origins: list[str] = ["*"]
 
+    # Recommandations (ADR 001) : modèle Sentence Transformers et dossier de cache local.
+    # L'API charge le modèle uniquement depuis ce cache (aucun téléchargement à la requête) ;
+    # python -m app.recommendation.embed le télécharge une fois si nécessaire.
+    embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    model_cache_dir: str = "data/models/hf/hub"
+
+    # Itinéraires (ADR 003) : OSRM piéton public par défaut ; "haversine" pour travailler hors
+    # ligne. Le serveur router.project-osrm.org ignore le profil piéton (voiture uniquement).
+    routing_provider: Literal["osrm", "haversine"] = "osrm"
+    osrm_base_url: str = "https://routing.openstreetmap.de/routed-foot"
+    osrm_profile: str = "foot"
+    osrm_timeout_s: float = 8.0
+
 
 @lru_cache
 def get_settings() -> Settings:

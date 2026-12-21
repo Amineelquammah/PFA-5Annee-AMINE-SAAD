@@ -11,7 +11,8 @@ WORKDIR /app
 
 # Dépendances d'abord : cette couche reste en cache tant que les requirements ne changent pas.
 COPY requirements.txt requirements-dev.txt ./
-RUN pip install -r requirements-dev.txt
+# torch CPU depuis l'index PyTorch (les autres paquets depuis PyPI).
+RUN pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-dev.txt
 
 COPY . .
 

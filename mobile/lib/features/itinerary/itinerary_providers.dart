@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/models/place.dart';
 import '../../data/models/sourced_value.dart';
+import '../../data/services/itinerary_service.dart';
 import '../../data/services/route_services.dart';
 import '../places/places_providers.dart';
 
@@ -72,6 +73,8 @@ class ItinerarySummary {
     required this.missingDurationCount,
     required this.containsEstimates,
     required this.pathFollowsStreets,
+    this.routeLabel,
+    this.routeWarnings = const [],
   });
 
   final List<Place> stops;
@@ -93,6 +96,10 @@ class ItinerarySummary {
   final bool containsEstimates;
   final bool pathFollowsStreets;
 
+  /// Méthode du calcul d'itinéraire (backend) ; `null` pour l'estimation locale.
+  final String? routeLabel;
+  final List<String> routeWarnings;
+
   int get totalMinutes => visitMinutes + walkingMinutes;
 }
 
@@ -106,6 +113,8 @@ final itineraryStopsProvider = FutureProvider<List<Place>>((ref) async {
 final itinerarySummaryProvider = FutureProvider<ItinerarySummary>((ref) async {
   final stops = await ref.watch(itineraryStopsProvider.future);
   final geometry = ref.watch(routeGeometryProvider);
+  final plan = ref.watch(routePlanProvider);
+  final computed = plan != null && plan.matches([for (final stop in stops) stop.id]) ? plan : null;
 
   var cost = 0;
   var visit = 0;
@@ -129,14 +138,16 @@ final itinerarySummaryProvider = FutureProvider<ItinerarySummary>((ref) async {
 
   return ItinerarySummary(
     stops: stops,
-    path: geometry.pathFor(stops),
+    path: computed?.path ?? geometry.pathFor(stops),
     totalCostMad: cost,
     visitMinutes: visit,
-    walkingMinutes: geometry.walkingMinutes(stops),
-    distanceKm: geometry.distanceKm(stops),
+    walkingMinutes: computed?.walkingMinutes ?? geometry.walkingMinutes(stops),
+    distanceKm: computed?.distanceKm ?? geometry.distanceKm(stops),
     missingCostCount: missingCost,
     missingDurationCount: missingDuration,
-    containsEstimates: estimates || stops.length > 1,
-    pathFollowsStreets: geometry.followsStreets,
+    containsEstimates: estimates || (computed == null && stops.length > 1),
+    pathFollowsStreets: computed?.followsStreets ?? geometry.followsStreets,
+    routeLabel: computed?.methodLabel,
+    routeWarnings: computed?.warnings ?? const [],
   );
 }, retry: (retryCount, error) => null);

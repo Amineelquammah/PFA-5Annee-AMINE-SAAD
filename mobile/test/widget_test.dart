@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:marrakech_tourisme/app/app.dart';
 import 'package:marrakech_tourisme/core/constants/app_strings.dart';
 import 'package:marrakech_tourisme/data/repositories/health_repository.dart';
+import 'package:marrakech_tourisme/data/repositories/place_repository.dart';
 import 'package:marrakech_tourisme/features/home/home_screen.dart';
 import 'package:marrakech_tourisme/features/home/widgets/api_status_card.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,7 +14,10 @@ void main() {
   testWidgets("l'application démarre sur l'accueil avec le vrai routeur", (tester) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [healthRepositoryProvider.overrideWith((ref) => FakeHealthRepository.healthy())],
+        overrides: [
+          healthRepositoryProvider.overrideWith((ref) => FakeHealthRepository.healthy()),
+          placeRepositoryProvider.overrideWith((ref) => const LocalPlaceRepository()),
+        ],
         child: const MarrakechTourismeApp(),
       ),
     );

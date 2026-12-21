@@ -6,6 +6,9 @@ import 'package:marrakech_tourisme/app/app.dart';
 import 'package:marrakech_tourisme/app/router.dart';
 import 'package:marrakech_tourisme/app/routes.dart';
 import 'package:marrakech_tourisme/data/repositories/health_repository.dart';
+import 'package:marrakech_tourisme/data/repositories/place_repository.dart';
+import 'package:marrakech_tourisme/data/services/itinerary_service.dart';
+import 'package:marrakech_tourisme/data/services/recommendation_service.dart';
 import 'package:marrakech_tourisme/features/map/widgets/marrakech_map.dart';
 
 import 'fakes.dart';
@@ -13,8 +16,9 @@ import 'fakes.dart';
 /// Lance l'application complète à l'adresse [location] et renvoie son routeur.
 ///
 /// Le dépôt `/health` est remplacé par [healthRepository] (backend opérationnel
-/// par défaut) et les tuiles de carte sont désactivées : aucun test ne fait
-/// d'appel réseau.
+/// par défaut), le catalogue, les recommandations et les itinéraires par leurs
+/// versions locales, et les tuiles de carte sont désactivées : aucun test ne
+/// fait d'appel réseau.
 Future<GoRouter> pumpApp(
   WidgetTester tester, {
   String location = AppRoutes.home,
@@ -28,6 +32,11 @@ Future<GoRouter> pumpApp(
       overrides: [
         routerProvider.overrideWith((ref) => router),
         mapTilesEnabledProvider.overrideWith((ref) => false),
+        placeRepositoryProvider.overrideWith((ref) => const LocalPlaceRepository()),
+        recommendationServiceProvider.overrideWith(
+          (ref) => LocalRecommendationService(ref.watch(placeRepositoryProvider)),
+        ),
+        itineraryServiceProvider.overrideWith((ref) => const LocalItineraryService()),
         ...overrides,
         healthRepositoryProvider.overrideWith(
           (ref) => healthRepository ?? FakeHealthRepository.healthy(),

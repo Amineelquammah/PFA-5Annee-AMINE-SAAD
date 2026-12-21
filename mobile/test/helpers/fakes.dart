@@ -28,6 +28,15 @@ const degradedJson = {
 final healthyStatus = HealthStatus.fromJson(healthyJson);
 final degradedStatus = HealthStatus.fromJson(degradedJson);
 
+/// Corps de réponse JSON ([body] encodé, ou tel quel si c'est une chaîne).
+ResponseBody jsonBody(int statusCode, Object? body) => ResponseBody.fromString(
+  body is String ? body : jsonEncode(body),
+  statusCode,
+  headers: {
+    Headers.contentTypeHeader: [Headers.jsonContentType],
+  },
+);
+
 /// Adaptateur HTTP de test pour Dio : aucune requête réseau réelle.
 class FakeHttpAdapter implements HttpClientAdapter {
   FakeHttpAdapter(this._handler);
@@ -36,15 +45,8 @@ class FakeHttpAdapter implements HttpClientAdapter {
   final requests = <RequestOptions>[];
 
   /// Répond avec [body] encodé en JSON (ou tel quel si c'est une chaîne).
-  factory FakeHttpAdapter.json(int statusCode, Object? body) => FakeHttpAdapter(
-    (_) async => ResponseBody.fromString(
-      body is String ? body : jsonEncode(body),
-      statusCode,
-      headers: {
-        Headers.contentTypeHeader: [Headers.jsonContentType],
-      },
-    ),
-  );
+  factory FakeHttpAdapter.json(int statusCode, Object? body) =>
+      FakeHttpAdapter((_) async => jsonBody(statusCode, body));
 
   /// Échoue comme Dio le ferait pour une erreur de type [type].
   factory FakeHttpAdapter.failing(DioExceptionType type) =>
