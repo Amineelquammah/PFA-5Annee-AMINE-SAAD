@@ -468,6 +468,52 @@ transaction est entièrement annulée (aucune catégorie, aucune ligne `catalogu
 écrit). Aucun lieu `manual` n'existe aujourd'hui ; la règle d'identification des lieux manuels
 reste reportée (D2).
 
+### Décisions complémentaires d'E6.4 (amendement E6.4)
+Ces décisions précisent la commande `python -m etl load` (E6.4 : `command.py`, `etl/cli.py`).
+Elles ne modifient ni D1 à D10, ni les décisions d'E6.2 et d'E6.3, ni le service, le lecteur, la
+conversion, les modèles ou les migrations ; **E4-5 ajuste la section 7** (interface de
+`command.py`, amendée à sa place).
+
+**E4-1. Catalogue déjà chargé**. **Décision** : code de sortie **0**. Ce n'est pas une erreur
+(D4) : le résumé indique « déjà chargé », le numéro du dernier chargement et l'absence
+d'écriture. Codes de la commande : 0 chargé ou déjà chargé ; 1 configuration invalide,
+publication introuvable ou invalide, conversion impossible, échec du chargement (transaction
+annulée) ou erreur de base de données (E4-6) ; 2 commande mal utilisée (argparse).
+
+**E4-2. Base cible dans le résumé**. **Décision** : le résumé affiche la base visée sous la forme
+`Base : tourisme_test (db:5432)` : nom de la base, hôte et port tirés de la même URL que celle
+du chargement (`Settings.database_url`) ; port omis s'il ne figure pas dans l'URL. L'utilisateur,
+le mot de passe et l'URL complète ne sont **jamais** affichés, ni sur stdout ni sur stderr.
+
+**E4-3. Choix de la base**. **Décision** : aucune option `--database-url` ; la base est celle de
+`DATABASE_URL` (`Settings.database_url`), comme prévu en section 7. Les tests redirigent cette
+valeur vers `tourisme_test` et échouent si elle désigne encore la base de `DATABASE_URL`.
+
+**E4-4. Tests de la commande**. **Décision** : un seul fichier,
+`tests/integration/test_etl_cli_load.py` (section 8 : « ou intégration »), car les cas de succès
+exigent une base. Base `tourisme_test` exclusivement ; aucun test ne lance la commande dans un
+sous-processus, qui hériterait de `DATABASE_URL`.
+
+**E4-5. Import différé**. **Décision** : `etl/cli.py` n'importe **pas** `etl.load.command` au
+démarrage. La sous-commande `load` est déclarée dans `etl/cli.py` (aide, `--run RUN_ID|latest`,
+`--config-dir` commun) et son handler importe `etl.load.command` au moment de l'appel. Ainsi
+`python -m etl config`, `extract`, `transform`, `hours` et `enrich` n'importent ni SQLAlchemy, ni
+`app.core.database` (dont l'import crée un moteur à partir de `DATABASE_URL`), et restent
+indépendantes de la configuration de la base. Conséquence sur la section 7 : `command.py` expose
+`run_load_command` et `format_load_report`, sans `add_load_arguments` (l'argument est déclaré
+dans `etl/cli.py`, faute de quoi `command.py` serait importé au démarrage).
+
+**E4-6. Erreurs de base de données hors `LoadError`**. **Décision** : `LoadInputError`,
+`LoadMappingError` et `LoadError` sont affichées sur stderr (`Erreur : …`), code 1. Une
+`SQLAlchemyError` qui sort de `run_load` sans avoir été convertie en `LoadError` (par exemple une
+URL de base mal formée ou un pilote introuvable, à la création du moteur) est aussi interceptée par
+la commande : message concis sur stderr (`Erreur : base de données : …`, première ligne de
+l'erreur, sans l'URL), **sans trace**, code 1. Toute autre exception n'est **pas** interceptée :
+un bogue inattendu reste visible avec sa trace. Le service n'est pas modifié.
+
+**Essai manuel**. **Décision** : aucun chargement réel en E6.4 ; le premier chargement d'une base
+autre que `tourisme_test` est celui d'E6.5 (section 8).
+
 ## 5. Modèle relationnel cible (migration n° 2)
 **`categories`** : inchangée, sauf la structure documentée de `default_opening_hours` (D8).
 
@@ -612,7 +658,8 @@ backend/etl/load/
 ├── mapping.py   enregistrement du catalogue -> valeurs de colonnes (pur, sans base)
 ├── service.py   run_load(config, *, run="latest", processed_dir=None, database_url=None)
 │                transaction, verrou, upsert, désactivation, catalogue_loads
-└── command.py   add_load_arguments, run_load_command ; codes 0, 1, 2
+└── command.py   run_load_command, format_load_report ; codes 0, 1, 2
+                 (importé par etl/cli.py à l'appel seulement, amendement E6.4, E4-5)
 ```
 Commande : `python -m etl load [--run RUN_ID|latest] [--config-dir DOSSIER]`, enregistrée dans
 `etl/cli.py`. Le chargeur réutilise `app.models` (une seule définition du schéma, sous Alembic) et

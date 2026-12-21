@@ -88,6 +88,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_enrich_arguments(enrich_cmd)
     enrich_cmd.set_defaults(handler=run_enrich_command)
+
+    load_cmd = commands.add_parser(
+        "load",
+        parents=[common],
+        help="charger le catalogue publié dans PostgreSQL/PostGIS",
+        description="Lit et contrôle la publication E5.7 de data/processed/<identifiant>/"
+        "enriched/ (lecture seule), puis la charge en une seule transaction dans la base "
+        "DATABASE_URL : lieux par place_id (identifiants conservés), catégories, désactivation "
+        "des lieux retirés. Un catalogue déjà chargé n'est pas rechargé.",
+    )
+    load_cmd.add_argument(
+        "--run",
+        metavar="RUN_ID|latest",
+        default="latest",
+        help="collecte à charger (défaut : la plus récente publication complète)",
+    )
+    load_cmd.set_defaults(handler=run_load_handler)
     return parser
 
 
@@ -101,6 +118,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"  - {message}", file=sys.stderr)
         return 1
     return args.handler(config, args)
+
+
+def run_load_handler(config: EtlConfig, args: argparse.Namespace) -> int:
+    """Import différé (docs/adr/007, E4-5) : seule la commande load dépend de la base ; les
+    autres commandes n'importent ni SQLAlchemy ni app.core.database."""
+    from etl.load.command import run_load_command
+
+    return run_load_command(config, args)
 
 
 def run_config(config: EtlConfig, args: argparse.Namespace) -> int:
