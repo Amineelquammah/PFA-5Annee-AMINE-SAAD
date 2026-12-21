@@ -17,9 +17,13 @@ class ItineraryPlan {
     required this.methodLabel,
     this.warnings = const [],
     this.improvementPct,
+    this.visitMinutes,
+    this.totalMinutes,
+    this.costMad,
   });
 
-  /// Identifiants des lieux dans l'ordre de visite optimisé.
+  /// Identifiants des lieux dans l'ordre de visite optimisé ; le premier est le point de départ
+  /// (le backend garde le premier lieu de la liste envoyée comme départ fixe).
   final List<String> placeIds;
   final List<GeoPoint> path;
   final double distanceKm;
@@ -32,6 +36,12 @@ class ItineraryPlan {
 
   /// Gain de 2-opt par rapport au plus proche voisin seul (en %).
   final double? improvementPct;
+
+  /// Totaux du backend (`total_visit_min`, `total_duration_min`, `total_cost_mad`) ; `null` pour
+  /// l'estimation locale. Une durée de visite inconnue y est comptée par défaut (voir warnings).
+  final int? visitMinutes;
+  final int? totalMinutes;
+  final int? costMad;
 
   /// Vrai si le plan correspond exactement à ces étapes, dans cet ordre.
   bool matches(List<String> ids) => listEquals(placeIds, ids);
@@ -83,6 +93,9 @@ class ApiItineraryService implements ItineraryService {
             : 'Estimation à vol d’oiseau × 1,3 (OSRM indisponible) · plus proche voisin + 2-opt',
         warnings: (body['warnings'] as List<dynamic>).cast<String>(),
         improvementPct: (algorithm['improvement_pct'] as num?)?.toDouble(),
+        visitMinutes: (body['total_visit_min'] as num?)?.round(),
+        totalMinutes: (body['total_duration_min'] as num?)?.round(),
+        costMad: (body['total_cost_mad'] as num?)?.round(),
       );
     } on TypeError catch (error) {
       throw InvalidResponseException('Itinéraire mal formé : $error');

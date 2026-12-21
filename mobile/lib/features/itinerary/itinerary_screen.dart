@@ -291,6 +291,14 @@ class _SummaryCard extends StatelessWidget {
               '${summary.pathFollowsStreets ? ' à pied' : ' à vol d’oiseau'})',
               style: muted,
             ),
+            if (summary.stops.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Départ : ${summary.stops.first.name} (premier lieu de la liste)',
+                key: const Key('itinerary-start'),
+                style: muted,
+              ),
+            ],
             if (summary.routeLabel case final label?) ...[
               const SizedBox(height: 4),
               Text(label, key: const Key('route-method'), style: muted),

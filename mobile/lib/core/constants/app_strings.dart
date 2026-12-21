@@ -67,7 +67,7 @@ abstract final class AppStrings {
   static const seeAll = 'Tout voir';
   static const homeServiceStatus = 'État du service';
   static const homeServiceStatusSubtitle =
-      'Vérification réelle de l’API. Les lieux affichés viennent encore du catalogue local.';
+      'Vérification réelle de l’API. Lieux, recommandations et itinéraires viennent du backend.';
   static const demoDataShort = 'Données OpenStreetMap';
 
   // Données.

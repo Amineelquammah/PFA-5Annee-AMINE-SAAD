@@ -23,6 +23,7 @@ Future<GoRouter> pumpApp(
   WidgetTester tester, {
   String location = AppRoutes.home,
   HealthRepository? healthRepository,
+  PlaceRepository? placeRepository,
   List<Override> overrides = const [],
 }) async {
   final router = createRouter(initialLocation: location);
@@ -32,7 +33,9 @@ Future<GoRouter> pumpApp(
       overrides: [
         routerProvider.overrideWith((ref) => router),
         mapTilesEnabledProvider.overrideWith((ref) => false),
-        placeRepositoryProvider.overrideWith((ref) => const LocalPlaceRepository()),
+        placeRepositoryProvider.overrideWith(
+          (ref) => placeRepository ?? const LocalPlaceRepository(),
+        ),
         recommendationServiceProvider.overrideWith(
           (ref) => LocalRecommendationService(ref.watch(placeRepositoryProvider)),
         ),

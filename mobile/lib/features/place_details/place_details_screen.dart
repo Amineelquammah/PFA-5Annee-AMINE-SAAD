@@ -52,7 +52,7 @@ class PlaceDetailsScreen extends ConsumerWidget {
             StateAction(
               label: AppStrings.retry,
               icon: Icons.refresh,
-              onPressed: () => ref.invalidate(placesProvider),
+              onPressed: () => ref.invalidate(placeByIdProvider(placeId)),
             ),
           ],
         ),
