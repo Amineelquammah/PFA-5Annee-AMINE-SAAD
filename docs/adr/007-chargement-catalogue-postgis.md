@@ -157,6 +157,9 @@ divergence n'est possible tant que seul le chargeur écrit (voir risques).
    écriture : un second chargement attend la fin du premier, puis voit son résultat ; le verrou
    est libéré au commit ou au rollback ;
 2. contrôle d'idempotence (ci-dessous) ; si le catalogue est déjà chargé, fin sans écriture ;
+   - immédiatement après, refus du chargement si un `place_id` du catalogue correspond à un lieu
+     existant de source `manual` (amendement E6.3, G) ; ce contrôle intervient **avant toute
+     écriture** : catégories (étape 3), `catalogue_loads` (étape 4) et lieux (étape 5) ;
 3. upsert des 9 catégories par `code` (jamais de suppression : RESTRICT) ;
 4. insertion d'une ligne `catalogue_loads` (empreintes, `run_id`, `places_count`, compteurs à 0)
    et récupération de son `id` (`INSERT … RETURNING id`) ;
@@ -406,7 +409,8 @@ testable sans base (section 9).
 ### Décisions complémentaires d'E6.3 (amendement E6.3)
 Ces décisions précisent la mise en œuvre du service transactionnel (E6.3 : `service.py`). A à D
 et F complètent D4 et la section 5 sans les modifier ; **E restreint explicitement D4** (étape 6
-et compteur `deactivated`, amendés à leur place).
+et compteur `deactivated`, amendés à leur place) ; **G ajoute un refus à D4** (après l'étape 2,
+inséré à sa place).
 
 **A. Verrou consultatif**. **Décision** : la clé de `pg_advisory_xact_lock` (D4, étape 1) est la
 constante entière littérale 64 bits `LOAD_LOCK_KEY = 0x5046_4145_3600_0007`, nommée et commentée
@@ -450,6 +454,19 @@ chargeur, décrite en section 5 : dans une seule transaction, acquisition du ver
 `catalogue_loads`, puis COMMIT ; elle supprime l'historique des chargements ; elle est refusée
 (`ON DELETE RESTRICT`) tant que des itinéraires référencent des lieux, auquel cas toute la
 transaction est annulée, et ne supprime jamais d'itinéraire ; aucun paramètre `--force` (D4).
+
+**G. Lieu manuel portant un `place_id` du catalogue** (amende D4, après l'étape 2). La réservation
+du préfixe `manual:` ne vaut que dans un sens (D2) : rien n'interdit à un lieu `manual` d'avoir un
+`place_id` de la forme `osm:…`. Sans contrôle, l'UPSERT de l'étape 5 écraserait ce lieu, le
+passerait en source `osm` et le compterait dans `updated`, alors qu'E soustrait les lieux
+`manual` au chargement du catalogue OSM. **Décision** : sous le verrou,
+**immédiatement après le contrôle d'idempotence** (D4, étape 2) et **avant toute écriture**
+(catégories, `catalogue_loads`, lieux : étapes 3 à 5), le chargeur recherche les lieux de source
+`manual` dont le `place_id` figure dans le catalogue ; s'il en existe, le
+chargement est **refusé** par une erreur explicite (`LoadError`) qui cite ces `place_id`, et la
+transaction est entièrement annulée (aucune catégorie, aucune ligne `catalogue_loads`, aucun lieu
+écrit). Aucun lieu `manual` n'existe aujourd'hui ; la règle d'identification des lieux manuels
+reste reportée (D2).
 
 ## 5. Modèle relationnel cible (migration n° 2)
 **`categories`** : inchangée, sauf la structure documentée de `default_opening_hours` (D8).
