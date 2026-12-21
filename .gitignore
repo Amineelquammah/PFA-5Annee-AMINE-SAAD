@@ -17,6 +17,7 @@ htmlcov/
 # --- Données (régénérables par l'ETL) ---
 backend/data/raw/
 backend/data/processed/
+backend/data/models/
 infra/osrm/data/
 
 # --- Modèles ML (téléchargés) ---

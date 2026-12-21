@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     # Liste JSON dans l'environnement, ex. CORS_ORIGINS='["http://localhost:3000"]'
     cors_origins: list[str] = ["*"]
 
+    # Recommandations (ADR 001) : modèle Sentence Transformers et dossier de cache local.
+    # L'API charge le modèle uniquement depuis ce cache (aucun téléchargement à la requête) ;
+    # python -m app.recommendation.embed le télécharge une fois si nécessaire.
+    embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    model_cache_dir: str = "data/models/hf/hub"
+
 
 @lru_cache
 def get_settings() -> Settings:

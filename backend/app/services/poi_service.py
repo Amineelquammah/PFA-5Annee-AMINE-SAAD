@@ -79,7 +79,7 @@ def list_categories(db: Session) -> list[CategoryOut]:
     ]
 
 
-def _base_query(filters: PoiFilters) -> Select:
+def base_query(filters: PoiFilters) -> Select:
     lon = func.ST_X(cast(Poi.geom, Geometry))
     lat = func.ST_Y(cast(Poi.geom, Geometry))
     if filters.latitude is not None and filters.longitude is not None:
@@ -131,7 +131,7 @@ def _base_query(filters: PoiFilters) -> Select:
     return stmt
 
 
-def _summary_values(poi: Poi, lat: float, lon: float, distance: Any) -> dict[str, Any]:
+def summary_values(poi: Poi, lat: float, lon: float, distance: Any) -> dict[str, Any]:
     enriched = poi.enriched or {}
     return {
         "id": poi.id,
@@ -160,7 +160,7 @@ def _summary_values(poi: Poi, lat: float, lon: float, distance: Any) -> dict[str
 def list_pois(
     db: Session, filters: PoiFilters, *, limit: int = 50, offset: int = 0, sort: str = "rank"
 ) -> PoiPage:
-    stmt = _base_query(filters)
+    stmt = base_query(filters)
     total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
     if sort == "distance" and filters.latitude is not None and filters.longitude is not None:
         stmt = stmt.order_by("distance", Poi.id)
@@ -169,7 +169,7 @@ def list_pois(
     else:
         stmt = stmt.order_by(Poi.rank.asc().nulls_last(), Poi.id)
     rows = db.execute(stmt.limit(limit).offset(offset)).unique().all()
-    items = [PoiSummary(**_summary_values(poi, lat, lon, d)) for poi, lat, lon, d in rows]
+    items = [PoiSummary(**summary_values(poi, lat, lon, d)) for poi, lat, lon, d in rows]
     return PoiPage(total=total, limit=limit, offset=offset, items=items)
 
 
@@ -177,8 +177,8 @@ def load_pois_by_ids(db: Session, ids: list[int]) -> list[PoiSummary]:
     """Lieux actifs demandés, dans l'ordre des identifiants fournis (absents ignorés)."""
     if not ids:
         return []
-    rows = db.execute(_base_query(PoiFilters(ids=ids))).unique().all()
-    by_id = {poi.id: PoiSummary(**_summary_values(poi, lat, lon, d)) for poi, lat, lon, d in rows}
+    rows = db.execute(base_query(PoiFilters(ids=ids))).unique().all()
+    by_id = {poi.id: PoiSummary(**summary_values(poi, lat, lon, d)) for poi, lat, lon, d in rows}
     return [by_id[i] for i in ids if i in by_id]
 
 
@@ -205,13 +205,13 @@ def _opening_hours(poi: Poi) -> OpeningHoursOut | None:
 
 
 def get_poi(db: Session, poi_id: int) -> PoiDetail | None:
-    row = db.execute(_base_query(PoiFilters(ids=[poi_id]))).unique().first()
+    row = db.execute(base_query(PoiFilters(ids=[poi_id]))).unique().first()
     if row is None:
         return None
     poi, lat, lon, distance = row
     tags = poi.tags or {}
     return PoiDetail(
-        **_summary_values(poi, lat, lon, distance),
+        **summary_values(poi, lat, lon, distance),
         description=poi.description_text,
         address=poi.address,
         opening_hours=_opening_hours(poi),
