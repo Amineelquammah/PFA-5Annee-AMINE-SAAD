@@ -1,6 +1,6 @@
 # Pipeline de données touristiques
 
-> État : **étapes E1 (préparation) à E5 (enrichissement et sélection du catalogue)**. Le chargement en base (E6) reste à faire.
+> État : **étapes E1 (préparation) à E6 (chargement en base)**. Le catalogue de la collecte `20261206T121825Z` est chargé dans la base `tourisme` depuis le 2026-12-21 (170 lieux).
 
 ## Objectif
 
@@ -60,6 +60,11 @@ backend/etl/
 │   ├── service.py         E5.7 : orchestration, construction et contrôle des trois fichiers
 │   ├── publish.py         E5.7 : publication groupée et reprise
 │   └── command.py         sous-commande enrich et résumé affiché
+├── load/                E6 : chargement dans PostgreSQL/PostGIS (ADR 007)
+│   ├── reader.py          E6.2 : lecture et contrôle de la publication E5.7, chaîne d'empreintes
+│   ├── mapping.py         E6.2 : conversion en valeurs de colonnes (pure, sans base)
+│   ├── service.py         E6.3 : transaction unique, verrou, UPSERT, désactivation, catalogue_loads
+│   └── command.py         E6.4 : sous-commande load et résumé affiché
 └── config/
     ├── pipeline.yaml              paramètres techniques
     ├── categories.yaml            catégories et règles OpenStreetMap
@@ -501,6 +506,87 @@ le fermer puis relancer.
 Détail par catégorie, motifs de non-sélection et limites : [ADR 006](adr/006-enrichissement-selection.md),
 « Résultats de simulation » (chiffres identiques à la publication réelle).
 
+## Chargement en base (E6) : `python -m etl load`
+
+Décisions, schéma et transaction : voir [ADR 007](adr/007-chargement-catalogue-postgis.md).
+
+### Principes
+
+- seule entrée : la publication E5.7 `enriched/` d'une collecte, **lue seulement**. `catalogue.json`
+  fournit les lieux ; `places_enriched.json` et `selection_report.json` servent aux contrôles
+  (chaîne d'empreintes, compteurs) et aux horaires par défaut des catégories ;
+- **rien n'est recalculé** : scores, valeurs, horaires et sélection viennent d'E5. L'enregistrement
+  complet de chaque lieu est conservé dans `pois.enriched` ;
+- tous les contrôles ont lieu **avant toute connexion** : collecte (`--run`, `latest` par défaut),
+  publication interrompue (`.enriched.staging/` ou `.enriched.previous/`), `format_version`,
+  empreintes, `run_id`, compteurs, identifiants, rangs, catégories, empreinte de
+  `categories.yaml`, valeurs (types, précisions, plages). Tous les problèmes sont signalés ensemble ;
+- **une seule transaction**, ouverte par un verrou consultatif : un second chargement attend la fin
+  du premier. Toute erreur annule tout ; la base reste dans l'état du chargement précédent ;
+- **idempotent** : un catalogue identique au dernier chargement n'est pas rechargé (« déjà
+  chargé », aucune écriture). Aucune option `--force` ;
+- les lieux sont rapprochés par `place_id` : leur identifiant SQL ne change jamais. Un lieu retiré
+  du catalogue est **désactivé**, jamais supprimé (les itinéraires restent valides) ; il est
+  réactivé, avec le même identifiant, s'il réapparaît ;
+- chaque chargement réussi est tracé dans `catalogue_loads` (collecte, empreintes, compteurs) ;
+- les itinéraires ne sont jamais lus ni modifiés.
+
+### Base cible
+
+La base est celle de `DATABASE_URL` (dans le conteneur `api` : `tourisme`). Elle doit être migrée
+avec la révision `de869bf5c517` (migration n° 2, E6.1) avant le premier chargement. Le résumé
+affiche le nom, l'hôte et le port de la base ; l'utilisateur, le mot de passe et l'URL ne sont
+jamais affichés, ni dans le résumé ni dans les messages d'erreur.
+
+```
+Chargement du catalogue de la collecte 20261206T121825Z
+  Base : tourisme (db:5432)
+  Chargé : catalogue_loads n° 1, 170 lieux
+    insérés 170, mis à jour 0, réactivés 0 ; désactivés 0
+```
+
+Un catalogue déjà chargé affiche `Catalogue déjà chargé (catalogue_loads n° 1) : aucune écriture`
+(code 0). Une erreur est affichée sur la sortie d'erreur, préfixée par `Erreur :` et, pour un échec
+du chargement, par le nom de l'étape (`connexion`, `lieux manuels`, `validation`…).
+
+### Sauvegarde et retour arrière
+
+Avant une migration ou un chargement sur une base qui contient des données utiles, la sauvegarder
+au format PostgreSQL custom, hors du dépôt :
+
+```powershell
+docker compose exec db pg_dump -U tourisme -d tourisme -Fc -f /tmp/tourisme.dump
+docker compose cp db:/tmp/tourisme.dump C:\Dev\Backups\PFA_Tourisme\tourisme.dump
+docker compose exec db pg_restore --list /tmp/tourisme.dump
+docker compose exec db rm /tmp/tourisme.dump
+```
+
+`docker compose cp` copie le fichier octet pour octet (pas de redirection de la sortie standard,
+qui pourrait altérer un fichier binaire sous PowerShell).
+
+Retour arrière : tant que `pois` est vide, `alembic downgrade 77e63fbd415c` est possible. Une fois
+des lieux chargés, la descente est refusée (garde-fou de la migration n° 2) : restaurer la
+sauvegarde, ou appliquer la réinitialisation volontaire décrite dans l'ADR 007 (section 5), qui
+vide `pois` puis `catalogue_loads` et est refusée tant que des itinéraires existent.
+
+### Résultat sur la base `tourisme` (2026-12-21)
+
+1. Contrôles préalables : publication `20261206T121825Z` acceptée par le lecteur et la conversion,
+   sans connexion ; base en `77e63fbd415c`, tables vides.
+2. Sauvegarde `pg_dump -Fc` hors du dépôt, vérifiée avec `pg_restore --list`.
+3. Migration : `alembic upgrade de869bf5c517` (révision explicite, jamais `head`).
+4. Premier chargement, `python -m etl load --run 20261206T121825Z` :
+   - 170 lieux insérés (0 mis à jour, 0 réactivé, 0 désactivé) et 9 catégories ;
+   - `catalogue_loads` n° 1 : empreintes du catalogue (`dc5a759b…`), de `places_enriched.json`
+     (`0360579d…`) et de `categories.yaml` (`8312960e…`) ;
+   - par catégorie : restaurant 45, monument 25, museum 24, souk_craft 24, cafe 23,
+     garden_park 12, hammam_spa 8, square_viewpoint 8, religious_site 1, égaux au rapport de
+     sélection ; phases `minimum` 75, `target` 80, `fill` 15 ; rangs 1 à 170 ;
+   - coordonnées relues (`ST_X`, `ST_Y`) identiques au JSON pour les 170 lieux, SRID 4326.
+5. Second chargement : « déjà chargé », code 0, contenu des tables identique.
+6. Requêtes : `ST_DWithin` (40 lieux à moins de 500 m de la place Jemaa el-Fna), emprise et filtre
+   par catégorie ; les plans d'exécution utilisent `idx_pois_geom` et `ix_pois_category_id`.
+
 ## Commandes
 
 Elles s'exécutent dans le conteneur `api` :
@@ -517,7 +603,12 @@ docker compose run --rm api python -m etl hours                    # horaires de
 docker compose run --rm api python -m etl hours --run 20261206T121825Z
 docker compose run --rm api python -m etl enrich                   # enrichir la dernière collecte
 docker compose run --rm api python -m etl enrich --run 20261206T121825Z
+docker compose run --rm api python -m etl load                     # charger la dernière collecte
+docker compose run --rm api python -m etl load --run 20261206T121825Z
 ```
+
+`load` écrit dans la base de `DATABASE_URL` (`tourisme` dans le conteneur `api`). Avant un premier
+chargement, ou sur une base qui contient des données utiles, voir « Sauvegarde et retour arrière ».
 
 Une collecte en cours s'interrompt proprement avec `Ctrl+C`. La commande affiche alors la ligne à
 utiliser pour la reprendre.
@@ -526,8 +617,8 @@ Le dossier de configuration peut aussi être fourni par la variable d'environnem
 
 | Code de sortie | Signification |
 |---|---|
-| 0 | Succès |
-| 1 | Configuration invalide ; collecte introuvable, incomplète ou corrompue ; `review_decisions.yaml` mal formé ; sortie E3 introuvable ou incohérente (`hours`) ; entrées E3/E4 introuvables ou incohérentes, `catalogue_decisions.yaml` mal formé, échec d'une étape, d'un contrôle ou de la publication (`enrich`) |
+| 0 | Succès (pour `load` : catalogue chargé, ou déjà chargé) |
+| 1 | Configuration invalide ; collecte introuvable, incomplète ou corrompue ; `review_decisions.yaml` mal formé ; sortie E3 introuvable ou incohérente (`hours`) ; entrées E3/E4 introuvables ou incohérentes, `catalogue_decisions.yaml` mal formé, échec d'une étape, d'un contrôle ou de la publication (`enrich`) ; publication E5.7 introuvable, interrompue ou incohérente, base injoignable ou non migrée, échec du chargement (`load`) |
 | 2 | Commande mal utilisée |
 | 3 | `extract` uniquement : collecte incomplète, au moins un lot en échec, à relancer avec `--resume` |
 | 130 | `extract` uniquement : collecte interrompue par l'utilisateur (`Ctrl+C`) |
@@ -555,6 +646,21 @@ vraies fonctions E5.1 à E5.6 :
 | `test_etl_cli_enrich.py` | 19 | sous-commande `enrich` : aide, résumé, chemins, avertissements, erreurs et codes de sortie |
 
 Validation d'E5.7, dans le conteneur `api` : `pytest -q` (1 183 tests réussis, 1 test `live`
+désélectionné), `ruff check .` et `ruff format --check .` sans erreur.
+
+Les tests d'E6 n'utilisent jamais les données réelles de `backend/data/`. Ceux qui ont besoin d'une
+base utilisent uniquement `tourisme_test` (`TEST_DATABASE_URL`, qui doit différer de
+`DATABASE_URL`) : elle est migrée au début de la session, puis ramenée à `base` à la fin.
+
+| Fichier | Tests | Contenu |
+|---|---|---|
+| `unit/test_load_reader.py` | 77 | lecture de la publication, chaîne d'empreintes, contrôles avant connexion |
+| `unit/test_load_mapping.py` | 72 | conversion en valeurs de colonnes, types, précisions, plages |
+| `integration/test_migrations.py` | 9 | montée et descente des deux migrations, schéma égal aux modèles, contrainte différée, index, garde-fous sur `pois` |
+| `integration/test_load_service.py` | 23 | transaction réelle sur PostGIS : idempotence, UPSERT, désactivation, réactivation, verrou, annulation |
+| `integration/test_etl_cli_load.py` | 32 | sous-commande `load` : résumé, codes de sortie, masquage des identifiants, import différé |
+
+Validation d'E6.5, dans le conteneur `api` : `pytest -q` (1 431 tests réussis, 1 test `live`
 désélectionné), `ruff check .` et `ruff format --check .` sans erreur.
 
 Un test sur un vrai serveur Overpass, avec une seule petite requête, est exclu par défaut. Il se

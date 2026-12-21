@@ -1,7 +1,8 @@
 # ADR 007 : chargement du catalogue dans PostgreSQL/PostGIS (E6)
 
-**Statut :** accepté (semaine 3, étape E6.0). Aucune décision n'est encore implémentée : la mise
-en œuvre commence avec E6.1.
+**Statut :** accepté (semaine 3, étape E6.0) et **implémenté** (E6.1 à E6.5). La base `tourisme`
+est migrée en `de869bf5c517` et contient le catalogue de la collecte `20261206T121825Z` depuis le
+2026-12-21 (`catalogue_loads` n° 1, 170 lieux actifs) ; voir section 8, « Résultat d'E6.5 ».
 
 Conventions de ce document : **Fait** = vérifié dans le code, la base ou les fichiers publiés
 (collecte `20261206T121825Z`) ; **Décision** = choix arrêté par cet ADR, qui suit son cycle de
@@ -511,6 +512,14 @@ la commande : message concis sur stderr (`Erreur : base de données : …`, prem
 l'erreur, sans l'URL), **sans trace**, code 1. Toute autre exception n'est **pas** interceptée :
 un bogue inattendu reste visible avec sa trace. Le service n'est pas modifié.
 
+*Précision de mise en œuvre (E6.4, constatée en E6.5 ; la décision est inchangée).* Avant
+d'appeler le service, la commande analyse `DATABASE_URL` : une URL mal formée donne le message
+fixe `Erreur : base de données : DATABASE_URL mal formée`, sans reprendre la valeur. Les messages
+de `LoadError` et de `SQLAlchemyError` passent ensuite par un masquage : l'URL complète, le mot de
+passe et le nom d'utilisateur (mot entier seulement) sont remplacés avant affichage. Limite
+connue : le mot de passe est remplacé partout où il apparaît, y compris à l'intérieur d'un autre
+mot, ce qui peut altérer un message sans rien révéler.
+
 **Essai manuel**. **Décision** : aucun chargement réel en E6.4 ; le premier chargement d'une base
 autre que `tourisme_test` est celui d'E6.5 (section 8).
 
@@ -727,6 +736,22 @@ de `conftest.py` (arrêt si `TEST_DATABASE_URL` = `DATABASE_URL`) est conservé.
 - **Manuel (E6.5)** : chargement réel, 170 lieux actifs, comptes par catégorie égaux au
   rapport, second chargement « déjà chargé ».
 
+**Résultat d'E6.5** (2026-12-21, base `tourisme`). Chaque étape a été autorisée séparément :
+1. contrôles en lecture seule : publication `20261206T121825Z` acceptée sans connexion
+   (empreintes `dc5a759b…`, `0360579d…`, `8312960e…`), base en `77e63fbd415c` et vide ;
+   `pytest -q` (1 431 réussis) sans aucune écriture dans `tourisme` ;
+2. sauvegarde `pg_dump -Fc` hors du dépôt, vérifiée avec `pg_restore --list` ;
+3. `alembic upgrade de869bf5c517` (révision explicite) : schéma de la section 5 vérifié
+   (`catalogue_loads`, `place_id`, `enriched`, `address` en `JSONB`, `data_quality` en
+   `NUMERIC(7,6)`, `uq_pois_rank` différée, index), tables vides, extensions inchangées ;
+4. `python -m etl load --run 20261206T121825Z` : `catalogue_loads` n° 1, 170 insérés, 0 mis à
+   jour, 0 réactivé, 0 désactivé ; 9 catégories ; comptes par catégorie et phases (75 / 80 / 15)
+   égaux au rapport de sélection ; rangs 1 à 170 ; coordonnées des 170 lieux égales au JSON ;
+5. second chargement : « déjà chargé », code 0, contenu des tables identique (empreinte de
+   toutes les lignes) et aucun compteur d'écriture modifié ;
+6. `ST_DWithin`, emprise et filtre par catégorie : plans d'exécution sur `idx_pois_geom` et
+   `ix_pois_category_id`.
+
 ## 9. Découpage E6
 | # | Objectif | Fichiers | Dépend de | Critères d'acceptation |
 |---|---|---|---|---|
@@ -735,7 +760,7 @@ de `conftest.py` (arrêt si `TEST_DATABASE_URL` = `DATABASE_URL`) est conservé.
 | E6.2 | Lecteur et conversion | `etl/load/reader.py`, `mapping.py`, utilitaire de catalogue de test, tests unitaires | E6.0 | Contrôles et conversion testés sans base |
 | E6.3 | Service transactionnel | `etl/load/service.py`, tests d'intégration | E6.1, E6.2 | Idempotence sans doublon dans `catalogue_loads`, rollback, désactivation/réactivation avec `id` conservés, catalogue antérieur avec rangs réattribués, chargements concurrents, itinéraires préservés |
 | E6.4 | Commande `etl load` | `etl/load/command.py`, `etl/cli.py`, tests CLI | E6.3 | Codes 0/1/2, résumé, erreurs sur stderr |
-| E6.5 | Chargement réel et documentation | `docs/data-pipeline.md`, ADR 007 (statut) | E6.4 | 170 lieux actifs, second chargement sans écriture, requêtes spatiales vérifiées |
+| E6.5 | Chargement réel et documentation | `docs/data-pipeline.md`, ADR 007 (statut), `README.md` | E6.4 | 170 lieux actifs, second chargement sans écriture, requêtes spatiales vérifiées (atteints le 2026-12-21, section 8) |
 
 Validation commune : `pytest -q`, `ruff check .`, `ruff format --check .` dans le conteneur `api`.
 

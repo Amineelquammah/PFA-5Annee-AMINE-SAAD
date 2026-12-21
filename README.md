@@ -27,6 +27,10 @@ docker compose up -d --build --wait
 docker compose exec api alembic upgrade head
 ```
 
+Ces commandes conviennent à une installation neuve. Sur une base qui contient déjà des données
+(catalogue chargé), sauvegarder la base avant toute migration : voir
+[docs/data-pipeline.md](docs/data-pipeline.md), « Sauvegarde et retour arrière ».
+
 - API : http://localhost:8001/health
 - Documentation interactive : http://localhost:8001/docs
 
@@ -40,7 +44,8 @@ docker compose exec api alembic upgrade head
 | Nouvelle migration | `docker compose run --rm api alembic revision --autogenerate -m "description"` |
 | Logs de l'API | `docker compose logs -f api` |
 | Console SQL | `docker compose exec db psql -U tourisme -d tourisme` |
-| Tout réinitialiser | `docker compose down -v` |
+| Charger le catalogue en base | `docker compose run --rm api python -m etl load` (pipeline complet : [docs/data-pipeline.md](docs/data-pipeline.md)) |
+| Tout réinitialiser | `docker compose down -v` (supprime aussi la base et le catalogue chargé) |
 
 ## Organisation
 
@@ -53,9 +58,11 @@ backend/
     schemas/       contrats d'API (Pydantic)
     services/      logique métier
   alembic/         migrations versionnées du schéma
+  etl/             pipeline de données OpenStreetMap : collecte, nettoyage, enrichissement, chargement
   tests/           tests (base PostgreSQL dédiée, transaction annulée par test)
 infra/postgres/    initialisation de PostgreSQL (extensions, base de test)
 docs/adr/          décisions d'architecture argumentées
+docs/data-pipeline.md  pipeline de données (commandes, étapes, résultats)
 ```
 
 ## Méthode de travail
