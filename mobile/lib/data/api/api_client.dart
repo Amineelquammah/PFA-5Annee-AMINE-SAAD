@@ -28,25 +28,69 @@ class ApiClient {
   ///
   /// [acceptedStatusCodes] liste les codes considérés comme des réponses
   /// exploitables ; tout autre code lève [HttpStatusException].
-  Future<JsonResponse> getJson(String path, {Set<int> acceptedStatusCodes = const {200}}) async {
-    final Response<Object?> response;
+  Future<JsonResponse> getJson(
+    String path, {
+    Set<int> acceptedStatusCodes = const {200},
+    Map<String, Object?>? query,
+    Duration? timeout,
+  }) async {
+    final body = await _send('GET', path, acceptedStatusCodes, query: query, timeout: timeout);
+    if (body.data is! Map<String, dynamic>) {
+      throw InvalidResponseException('Objet JSON attendu pour $path');
+    }
+    return JsonResponse(body.statusCode!, body.data as Map<String, dynamic>);
+  }
+
+  /// Effectue `GET path` et renvoie le corps JSON (liste attendue).
+  Future<List<Object?>> getJsonList(String path, {Duration? timeout}) async {
+    final body = await _send('GET', path, const {200}, timeout: timeout);
+    if (body.data is! List) throw InvalidResponseException('Liste JSON attendue pour $path');
+    return body.data as List<Object?>;
+  }
+
+  /// Effectue `POST path` avec [payload] en JSON et renvoie le corps JSON (objet attendu).
+  Future<JsonResponse> postJson(
+    String path,
+    Map<String, Object?> payload, {
+    Set<int> acceptedStatusCodes = const {200},
+    Duration? timeout,
+  }) async {
+    final body = await _send('POST', path, acceptedStatusCodes, data: payload, timeout: timeout);
+    if (body.data is! Map<String, dynamic>) {
+      throw InvalidResponseException('Objet JSON attendu pour $path');
+    }
+    return JsonResponse(body.statusCode!, body.data as Map<String, dynamic>);
+  }
+
+  Future<Response<Object?>> _send(
+    String method,
+    String path,
+    Set<int> acceptedStatusCodes, {
+    Map<String, Object?>? query,
+    Object? data,
+    Duration? timeout,
+  }) async {
     try {
-      response = await _dio.get<Object?>(
+      return await _dio.request<Object?>(
         path,
+        data: data,
+        queryParameters: query == null
+            ? null
+            : {
+                for (final entry in query.entries)
+                  if (entry.value != null) entry.key: entry.value,
+              },
         options: Options(
+          method: method,
           responseType: ResponseType.json,
+          contentType: data == null ? null : Headers.jsonContentType,
+          receiveTimeout: timeout,
           validateStatus: (status) => status != null && acceptedStatusCodes.contains(status),
         ),
       );
     } on DioException catch (error) {
       throw _toApiException(error);
     }
-
-    final body = response.data;
-    if (body is! Map<String, dynamic>) {
-      throw InvalidResponseException('Objet JSON attendu pour $path');
-    }
-    return JsonResponse(response.statusCode!, body);
   }
 
   static ApiException _toApiException(DioException error) {

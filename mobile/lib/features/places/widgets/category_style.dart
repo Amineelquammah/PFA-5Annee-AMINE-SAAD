@@ -12,6 +12,9 @@ extension CategoryStyle on PlaceCategory {
     PlaceCategory.souk => Icons.storefront_outlined,
     PlaceCategory.restaurant => Icons.restaurant_outlined,
     PlaceCategory.cafe => Icons.local_cafe_outlined,
+    PlaceCategory.hammam => Icons.spa_outlined,
+    PlaceCategory.viewpoint => Icons.landscape_outlined,
+    PlaceCategory.religious => Icons.account_balance_outlined,
   };
 
   /// Couleur principale (marqueurs, pastilles).
@@ -22,6 +25,9 @@ extension CategoryStyle on PlaceCategory {
     PlaceCategory.souk => AppColors.ochre,
     PlaceCategory.restaurant => AppColors.terracottaDark,
     PlaceCategory.cafe => const Color(0xFF6B4A3A),
+    PlaceCategory.hammam => const Color(0xFF2F7F86),
+    PlaceCategory.viewpoint => const Color(0xFF8A5A9E),
+    PlaceCategory.religious => const Color(0xFF3F6E4E),
   };
 
   /// Dégradé des illustrations (du haut vers le bas).
@@ -32,5 +38,8 @@ extension CategoryStyle on PlaceCategory {
     PlaceCategory.souk => const [Color(0xFFF1C98A), AppColors.ochre],
     PlaceCategory.restaurant => const [Color(0xFFE7A777), AppColors.terracottaDark],
     PlaceCategory.cafe => const [Color(0xFFE6CBA0), Color(0xFF6B4A3A)],
+    PlaceCategory.hammam => const [Color(0xFF9FD3D6), Color(0xFF2F7F86)],
+    PlaceCategory.viewpoint => const [Color(0xFFD2B6E0), Color(0xFF8A5A9E)],
+    PlaceCategory.religious => const [Color(0xFFB6D3B9), Color(0xFF3F6E4E)],
   };
 }

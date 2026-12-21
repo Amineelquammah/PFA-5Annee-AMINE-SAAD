@@ -23,6 +23,28 @@ class PreferencesForm extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Text('Vos centres d’intérêt', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(
+          'Décrivez librement ce que vous aimez : l’IA rapproche votre texte des lieux.',
+          style: muted,
+        ),
+        const SizedBox(height: 10),
+        TextFormField(
+          key: const Key('pref-interests'),
+          initialValue: prefs.interests,
+          maxLength: UserPreferences.maxInterestsLength,
+          minLines: 1,
+          maxLines: 3,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(
+            hintText: 'Ex. : art marocain, jardins calmes, cuisine traditionnelle',
+            prefixIcon: Icon(Icons.edit_note),
+            counterText: '',
+          ),
+          onChanged: controller.setInterests,
+        ),
+        const SizedBox(height: 20),
         Text(AppStrings.favoriteCategories, style: theme.textTheme.titleMedium),
         const SizedBox(height: 4),
         Text(AppStrings.favoriteCategoriesHint, style: muted),

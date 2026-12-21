@@ -10,14 +10,18 @@ final placesProvider = FutureProvider<List<Place>>(
   retry: (retryCount, error) => null,
 );
 
-/// Un lieu par identifiant ; `null` s'il n'existe pas dans le catalogue.
-final placeByIdProvider = FutureProvider.family<Place?, String>((ref, id) async {
-  final places = await ref.watch(placesProvider.future);
-  for (final place in places) {
-    if (place.id == id) return place;
-  }
-  return null;
-}, retry: (retryCount, error) => null);
+/// Un lieu par identifiant, avec son détail complet (description, adresse, horaires…) ;
+/// `null` s'il n'existe pas dans le catalogue.
+final placeByIdProvider = FutureProvider.family<Place?, String>(
+  (ref, id) => ref.watch(placeRepositoryProvider).fetchPlace(id),
+  retry: (retryCount, error) => null,
+);
+
+/// Nombre de lieux actifs par catégorie (`GET /api/v1/categories`).
+final categoryCountsProvider = FutureProvider<Map<PlaceCategory, int>>(
+  (ref) => ref.watch(placeRepositoryProvider).fetchCategoryCounts(),
+  retry: (retryCount, error) => null,
+);
 
 /// Critères de l'écran Explorer, partagés avec l'accueil (recherche, catégories).
 class ExploreFilter {

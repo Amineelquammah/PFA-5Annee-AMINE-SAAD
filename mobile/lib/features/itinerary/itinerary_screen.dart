@@ -9,7 +9,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/state_views.dart';
 import '../../data/models/place.dart';
-import '../../data/services/route_services.dart';
+import '../../data/api/api_exception.dart';
+import '../../data/services/itinerary_service.dart';
 import '../map/widgets/marrakech_map.dart';
 import '../places/places_providers.dart';
 import '../places/widgets/place_cards.dart';
@@ -28,13 +29,13 @@ class _ItineraryScreenState extends ConsumerState<ItineraryScreen> {
 
   Future<void> _recalculate(List<Place> stops) async {
     final messenger = ScaffoldMessenger.of(context);
-    final optimizer = ref.read(routeOptimizerProvider);
+    final service = ref.read(itineraryServiceProvider);
     setState(() => _recalculating = true);
     try {
-      final ordered = await optimizer.optimizeOrder(stops);
-      final ids = [for (final place in ordered) place.id];
-      final unchanged = ids.indexed.every((entry) => stops[entry.$1].id == entry.$2);
-      ref.read(itineraryProvider.notifier).setOrder(ids);
+      final plan = await service.plan(stops);
+      final unchanged = plan.placeIds.indexed.every((entry) => stops[entry.$1].id == entry.$2);
+      ref.read(itineraryProvider.notifier).setOrder(plan.placeIds);
+      ref.read(routePlanProvider.notifier).set(plan);
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -42,10 +43,16 @@ class _ItineraryScreenState extends ConsumerState<ItineraryScreen> {
             persist: false,
             content: Text(
               unchanged
-                  ? AppStrings.orderUnchanged
-                  : '${AppStrings.orderUpdated} · ${optimizer.methodLabel}',
+                  ? '${AppStrings.orderUnchanged} · ${plan.methodLabel}'
+                  : '${AppStrings.orderUpdated} · ${plan.methodLabel}',
             ),
           ),
+        );
+    } on ApiException catch (error) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(persist: false, content: Text('Calcul impossible : ${error.message}')),
         );
     } finally {
       if (mounted) setState(() => _recalculating = false);
@@ -173,14 +180,19 @@ class _ItineraryContent extends ConsumerWidget {
           const SizedBox(height: 12),
           FilledButton.icon(
             key: const Key('recalculate-order'),
-            onPressed: stops.length < 3 || recalculating ? null : onRecalculate,
+            onPressed:
+                stops.length < 2 || stops.length > ApiItineraryService.maxStops || recalculating
+                ? null
+                : onRecalculate,
             icon: const Icon(Icons.auto_fix_high),
             label: const Text(AppStrings.recalculateOrder),
           ),
-          if (stops.length < 3) ...[
+          if (stops.length < 2 || stops.length > ApiItineraryService.maxStops) ...[
             const SizedBox(height: 4),
             Text(
-              'Ajoutez au moins trois lieux pour recalculer l’ordre.',
+              stops.length < 2
+                  ? 'Ajoutez au moins deux lieux pour calculer l’itinéraire.'
+                  : 'Au plus ${ApiItineraryService.maxStops} lieux par itinéraire.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
@@ -275,9 +287,18 @@ class _SummaryCard extends StatelessWidget {
               '${AppStrings.stopsCount(summary.stops.length)} · visites '
               '${Formatters.duration(summary.visitMinutes)} · marche ≈ '
               '${Formatters.duration(summary.walkingMinutes)} '
-              '(${Formatters.distance(summary.distanceKm)} à vol d’oiseau)',
+              '(${Formatters.distance(summary.distanceKm)}'
+              '${summary.pathFollowsStreets ? ' à pied' : ' à vol d’oiseau'})',
               style: muted,
             ),
+            if (summary.routeLabel case final label?) ...[
+              const SizedBox(height: 4),
+              Text(label, key: const Key('route-method'), style: muted),
+            ],
+            for (final warning in summary.routeWarnings) ...[
+              const SizedBox(height: 4),
+              Text(warning, style: muted),
+            ],
             if (missing > 0) ...[
               const SizedBox(height: 4),
               Text(AppStrings.missingValues(missing), style: muted),

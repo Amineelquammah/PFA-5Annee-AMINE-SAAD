@@ -10,8 +10,17 @@ void main() {
     expect(ids.toSet().length, ids.length);
   });
 
-  test('chaque catégorie de l’accueil a au moins un lieu', () {
-    for (final category in PlaceCategory.values) {
+  test('le catalogue hors ligne couvre les six catégories principales', () {
+    // Hammams, places et sites religieux n'existent que dans le catalogue réel (API).
+    const offline = {
+      PlaceCategory.monument,
+      PlaceCategory.museum,
+      PlaceCategory.garden,
+      PlaceCategory.souk,
+      PlaceCategory.restaurant,
+      PlaceCategory.cafe,
+    };
+    for (final category in offline) {
       expect(marrakechPlaces.where((place) => place.category == category), isNotEmpty);
     }
   });

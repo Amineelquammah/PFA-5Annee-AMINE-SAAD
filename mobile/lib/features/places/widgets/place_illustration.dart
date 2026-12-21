@@ -152,6 +152,14 @@ class _IllustrationPainter extends CustomPainter {
       case PlaceCategory.cafe:
         _teaGlass(canvas, Offset(w * 0.42, ground), h, silhouette);
         _teaGlass(canvas, Offset(w * 0.62, ground), h * 0.8, silhouette);
+      case PlaceCategory.hammam:
+        _archDoor(canvas, Offset(w * 0.5, ground), w, h, silhouette);
+        _star(canvas, Offset(w * 0.5, h * 0.22), h * 0.06, silhouette);
+      case PlaceCategory.viewpoint:
+        _ramparts(canvas, w, ground, h, silhouette);
+        _palm(canvas, Offset(w * (0.7 + variation * 0.1), ground), h * 0.4, silhouette);
+      case PlaceCategory.religious:
+        _minaret(canvas, Offset(w * 0.5, ground), h, silhouette);
     }
 
     canvas.drawPath(groundPath, Paint()..color = _silhouette.withValues(alpha: 0.28));

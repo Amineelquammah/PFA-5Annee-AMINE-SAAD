@@ -21,6 +21,7 @@ class UserPreferences {
     this.pace = VisitPace.balanced,
     this.preferPopular = true,
     this.knownHoursOnly = false,
+    this.interests = '',
   });
 
   static const defaultBudgetMad = 300;
@@ -45,6 +46,12 @@ class UserPreferences {
   /// Écarter les lieux dont les horaires ne sont connus que par hypothèse.
   final bool knownHoursOnly;
 
+  /// Centres d'intérêt en texte libre (« art marocain, jardins calmes ») : encodés par le
+  /// modèle d'IA du backend pour la similarité avec les lieux.
+  final String interests;
+
+  static const maxInterestsLength = 300;
+
   UserPreferences copyWith({
     Set<PlaceCategory>? categories,
     int? budgetMad,
@@ -52,6 +59,7 @@ class UserPreferences {
     VisitPace? pace,
     bool? preferPopular,
     bool? knownHoursOnly,
+    String? interests,
   }) => UserPreferences(
     categories: categories ?? this.categories,
     budgetMad: budgetMad ?? this.budgetMad,
@@ -59,16 +67,63 @@ class UserPreferences {
     pace: pace ?? this.pace,
     preferPopular: preferPopular ?? this.preferPopular,
     knownHoursOnly: knownHoursOnly ?? this.knownHoursOnly,
+    interests: interests ?? this.interests,
   );
 }
 
 /// Lieu recommandé, avec les raisons lisibles de ce choix.
 class Recommendation {
-  const Recommendation({required this.place, required this.score, required this.reasons});
+  const Recommendation({
+    required this.place,
+    required this.score,
+    required this.reasons,
+    this.inPlan = true,
+    this.similarity,
+  });
 
   final Place place;
 
   /// Score relatif (0 à 1), utile pour l'ordre d'affichage uniquement.
   final double score;
   final List<String> reasons;
+
+  /// Retenu dans le programme qui respecte le budget et le temps disponibles.
+  final bool inPlan;
+
+  /// Similarité cosinus avec les centres d'intérêt (mode IA sémantique uniquement).
+  final double? similarity;
+}
+
+/// Méthode de classement utilisée par le service.
+enum RecommendationMethod {
+  /// Modèle Sentence Transformers et similarité cosinus (backend).
+  semantic('IA sémantique (Sentence Transformers)'),
+
+  /// Repli du backend : mots-clés, si le modèle est indisponible.
+  keyword('Mots-clés (repli, modèle d’IA indisponible)'),
+
+  /// Sans centres d'intérêt : notoriété, catégories et qualité (backend).
+  popularity('Notoriété et préférences'),
+
+  /// Simulation locale (hors ligne).
+  local('Simulation locale');
+
+  const RecommendationMethod(this.label);
+
+  final String label;
+}
+
+/// Résultat d'une demande de recommandations.
+class RecommendationResult {
+  const RecommendationResult({required this.items, required this.method, this.warnings = const []});
+
+  final List<Recommendation> items;
+  final RecommendationMethod method;
+  final List<String> warnings;
+
+  /// Lieux retenus dans le programme (budget et temps respectés).
+  List<Recommendation> get plan => [
+    for (final item in items)
+      if (item.inPlan) item,
+  ];
 }

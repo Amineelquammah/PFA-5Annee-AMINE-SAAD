@@ -42,9 +42,9 @@ void main() {
         ]),
       );
 
-      final result = await service.recommend(
+      final result = (await service.recommend(
         const UserPreferences(budgetMad: 250, availableMinutes: 600, pace: VisitPace.intense),
-      );
+      )).items;
 
       expect(result, hasLength(2));
     });
@@ -57,9 +57,9 @@ void main() {
         ]),
       );
 
-      final result = await service.recommend(
+      final result = (await service.recommend(
         const UserPreferences(categories: {PlaceCategory.garden}, budgetMad: 1000),
-      );
+      )).items;
 
       expect(result.map((r) => r.place.id), ['jardin']);
       expect(result.single.reasons.first, contains('Catégorie préférée'));
@@ -80,9 +80,9 @@ void main() {
         ]),
       );
 
-      final result = await service.recommend(
+      final result = (await service.recommend(
         const UserPreferences(knownHoursOnly: true, budgetMad: 1000, availableMinutes: 600),
-      );
+      )).items;
 
       expect(result.map((r) => r.place.id), ['osm']);
     });
@@ -92,7 +92,7 @@ void main() {
         LocalPlaceRepository([_place('payant', cost: 50), _place('gratuit', cost: 0)]),
       );
 
-      final result = await service.recommend(const UserPreferences(budgetMad: 0));
+      final result = (await service.recommend(const UserPreferences(budgetMad: 0))).items;
 
       expect(result.map((r) => r.place.id), ['gratuit']);
     });

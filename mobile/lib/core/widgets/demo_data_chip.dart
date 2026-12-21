@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../constants/app_strings.dart';
 import '../theme/app_colors.dart';
 
-/// Pastille signalant que les lieux affichés viennent du catalogue local de
-/// démonstration, et non de l'API (qui n'expose pas encore de lieux).
+/// Pastille rappelant la source des lieux (OpenStreetMap enrichi) et que les
+/// coûts, durées et horaires sont souvent estimés.
 class DemoDataChip extends StatelessWidget {
   const DemoDataChip({super.key});
 

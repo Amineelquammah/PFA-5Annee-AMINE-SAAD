@@ -63,16 +63,17 @@ abstract final class AppStrings {
   static const homeDiscover = 'Découvrez Marrakech';
   static const homeDiscoverSubtitle = 'Plusieurs façons de vivre la ville';
   static const homePopular = 'Lieux populaires';
-  static const homePopularSubtitle = 'Les incontournables · catalogue de démonstration';
+  static const homePopularSubtitle = 'Les lieux les plus documentés · OpenStreetMap';
   static const seeAll = 'Tout voir';
   static const homeServiceStatus = 'État du service';
   static const homeServiceStatusSubtitle =
       'Vérification réelle de l’API. Les lieux affichés viennent encore du catalogue local.';
-  static const demoDataShort = 'Données de démonstration';
+  static const demoDataShort = 'Données OpenStreetMap';
 
   // Données.
   static const demoDataNotice =
-      'Catalogue de démonstration : coûts, durées et horaires indicatifs, à vérifier sur place.';
+      'Catalogue OpenStreetMap enrichi : coûts et durées souvent estimés, horaires à vérifier '
+      'sur place.';
   static const placesError = 'Impossible de charger les lieux';
   static const placesErrorMessage = 'Le catalogue n’a pas pu être lu. Réessayez dans un instant.';
   static const retry = 'Réessayer';
@@ -121,7 +122,7 @@ abstract final class AppStrings {
   static const preferPopular = 'Privilégier les incontournables';
   static const knownHoursOnly = 'Seulement les horaires connus';
   static const knownHoursOnlyHint =
-      'Écarte les lieux sans horaires vérifiés. Le catalogue de démonstration n’en contient aucun.';
+      'Écarte les lieux dont les horaires ne viennent pas d’OpenStreetMap.';
   static const generateRecommendations = 'Générer mes recommandations';
   static const savePreferences = 'Enregistrer et voir les recommandations';
   static const resetPreferences = 'Réinitialiser';
@@ -146,7 +147,7 @@ abstract final class AppStrings {
   static const recommendationsAction = 'Obtenir des recommandations';
   static const visitOrder = 'Ordre de visite';
   static const visitOrderHint = 'Maintenez et faites glisser pour réordonner.';
-  static const recalculateOrder = 'Recalculer l’ordre';
+  static const recalculateOrder = 'Calculer l’itinéraire optimisé';
   static const clearItinerary = 'Vider l’itinéraire';
   static const clearItineraryConfirm = 'Retirer tous les lieux de votre itinéraire ?';
   static const cancel = 'Annuler';
@@ -156,8 +157,8 @@ abstract final class AppStrings {
   static const orderUpdated = 'Ordre recalculé';
   static const orderUnchanged = 'L’ordre actuel est déjà le meilleur selon cette estimation.';
   static const straightLineNotice =
-      'Tracé à vol d’oiseau et temps de marche approximatif : ce n’est pas un itinéraire '
-      'routier. Le calcul réel (OSRM) sera fourni par le backend.';
+      'Tracé à vol d’oiseau et temps de marche approximatif : touchez « Calculer '
+      'l’itinéraire » pour obtenir les trajets à pied réels (OSRM).';
   static String stopsCount(int count) => count <= 1 ? '$count étape' : '$count étapes';
   static String missingValues(int count) => count == 1
       ? '1 valeur non renseignée exclue du total'

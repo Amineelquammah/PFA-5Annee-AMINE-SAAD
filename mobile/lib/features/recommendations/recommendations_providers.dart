@@ -26,6 +26,8 @@ class PreferencesController extends Notifier<UserPreferences> {
 
   void setKnownHoursOnly(bool value) => state = state.copyWith(knownHoursOnly: value);
 
+  void setInterests(String value) => state = state.copyWith(interests: value);
+
   void reset() => state = const UserPreferences();
 }
 
@@ -34,9 +36,9 @@ final preferencesProvider = NotifierProvider<PreferencesController, UserPreferen
 );
 
 /// Résultat de la dernière génération : `null` tant que rien n'a été demandé.
-class RecommendationsController extends AsyncNotifier<List<Recommendation>?> {
+class RecommendationsController extends AsyncNotifier<RecommendationResult?> {
   @override
-  Future<List<Recommendation>?> build() async => null;
+  Future<RecommendationResult?> build() async => null;
 
   Future<void> generate() async {
     final service = ref.read(recommendationServiceProvider);
@@ -47,7 +49,7 @@ class RecommendationsController extends AsyncNotifier<List<Recommendation>?> {
 }
 
 final recommendationsProvider =
-    AsyncNotifierProvider<RecommendationsController, List<Recommendation>?>(
+    AsyncNotifierProvider<RecommendationsController, RecommendationResult?>(
       RecommendationsController.new,
       retry: (retryCount, error) => null,
     );
