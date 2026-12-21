@@ -17,12 +17,6 @@ final placeByIdProvider = FutureProvider.family<Place?, String>(
   retry: (retryCount, error) => null,
 );
 
-/// Nombre de lieux actifs par catégorie (`GET /api/v1/categories`).
-final categoryCountsProvider = FutureProvider<Map<PlaceCategory, int>>(
-  (ref) => ref.watch(placeRepositoryProvider).fetchCategoryCounts(),
-  retry: (retryCount, error) => null,
-);
-
 /// Critères de l'écran Explorer, partagés avec l'accueil (recherche, catégories).
 class ExploreFilter {
   const ExploreFilter({this.category, this.query = '', this.showList = false, this.focusedPlaceId});

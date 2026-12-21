@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:marrakech_tourisme/data/services/itinerary_service.dart';
 import 'package:marrakech_tourisme/data/repositories/place_repository.dart';
 import 'package:marrakech_tourisme/data/local/marrakech_places.dart';
 import 'package:marrakech_tourisme/data/models/place.dart';
@@ -75,6 +76,51 @@ void main() {
       expect(summary.pathFollowsStreets, isFalse);
       expect(summary.path, hasLength(2));
     });
+
+    test(
+      'un itinéraire calculé par le backend remplace l’estimation tant que l’ordre est le même',
+      () async {
+        final container = ProviderContainer(
+          overrides: [placeRepositoryProvider.overrideWith((ref) => const LocalPlaceRepository())],
+        );
+        addTearDown(container.dispose);
+        container.read(itineraryProvider.notifier)
+          ..add('palais-bahia')
+          ..add('jemaa-el-fna');
+        container
+            .read(routePlanProvider.notifier)
+            .set(
+              const ItineraryPlan(
+                placeIds: ['palais-bahia', 'jemaa-el-fna'],
+                path: [GeoPoint(31.62, -7.98), GeoPoint(31.621, -7.985), GeoPoint(31.625, -7.989)],
+                distanceKm: 1.4,
+                walkingMinutes: 19,
+                followsStreets: true,
+                methodLabel: 'Trajets à pied OSRM',
+                visitMinutes: 150,
+                totalMinutes: 169,
+                costMad: 110,
+              ),
+            );
+
+        var summary = await container.read(itinerarySummaryProvider.future);
+        expect(summary.pathFollowsStreets, isTrue);
+        expect(summary.path, hasLength(3));
+        expect(summary.distanceKm, 1.4);
+        expect(summary.walkingMinutes, 19);
+        expect(summary.visitMinutes, 150);
+        expect(summary.totalCostMad, 110);
+        expect(summary.totalMinutes, 169);
+        expect(summary.routeLabel, 'Trajets à pied OSRM');
+
+        container.read(itineraryProvider.notifier).move(0, 1);
+        summary = await container.read(itinerarySummaryProvider.future);
+        expect(summary.pathFollowsStreets, isFalse);
+        expect(summary.totalCostMad, 100);
+        expect(summary.totalMinutes, summary.visitMinutes + summary.walkingMinutes);
+        expect(summary.routeLabel, isNull);
+      },
+    );
   });
 
   test('les estimations sont marquées « ≈ » et les manques explicites', () {

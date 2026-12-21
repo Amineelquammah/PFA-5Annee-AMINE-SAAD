@@ -75,6 +75,7 @@ class ItinerarySummary {
     required this.pathFollowsStreets,
     this.routeLabel,
     this.routeWarnings = const [],
+    this.plannedTotalMinutes,
   });
 
   final List<Place> stops;
@@ -100,7 +101,10 @@ class ItinerarySummary {
   final String? routeLabel;
   final List<String> routeWarnings;
 
-  int get totalMinutes => visitMinutes + walkingMinutes;
+  /// Durée totale du backend (`total_duration_min`) quand l'itinéraire est calculé.
+  final int? plannedTotalMinutes;
+
+  int get totalMinutes => plannedTotalMinutes ?? visitMinutes + walkingMinutes;
 }
 
 /// Lieux de l'itinéraire résolus dans le catalogue, dans l'ordre.
@@ -139,8 +143,8 @@ final itinerarySummaryProvider = FutureProvider<ItinerarySummary>((ref) async {
   return ItinerarySummary(
     stops: stops,
     path: computed?.path ?? geometry.pathFor(stops),
-    totalCostMad: cost,
-    visitMinutes: visit,
+    totalCostMad: computed?.costMad ?? cost,
+    visitMinutes: computed?.visitMinutes ?? visit,
     walkingMinutes: computed?.walkingMinutes ?? geometry.walkingMinutes(stops),
     distanceKm: computed?.distanceKm ?? geometry.distanceKm(stops),
     missingCostCount: missingCost,
@@ -149,5 +153,6 @@ final itinerarySummaryProvider = FutureProvider<ItinerarySummary>((ref) async {
     pathFollowsStreets: computed?.followsStreets ?? geometry.followsStreets,
     routeLabel: computed?.methodLabel,
     routeWarnings: computed?.warnings ?? const [],
+    plannedTotalMinutes: computed?.totalMinutes,
   );
 }, retry: (retryCount, error) => null);

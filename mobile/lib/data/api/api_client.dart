@@ -41,13 +41,6 @@ class ApiClient {
     return JsonResponse(body.statusCode!, body.data as Map<String, dynamic>);
   }
 
-  /// Effectue `GET path` et renvoie le corps JSON (liste attendue).
-  Future<List<Object?>> getJsonList(String path, {Duration? timeout}) async {
-    final body = await _send('GET', path, const {200}, timeout: timeout);
-    if (body.data is! List) throw InvalidResponseException('Liste JSON attendue pour $path');
-    return body.data as List<Object?>;
-  }
-
   /// Effectue `POST path` avec [payload] en JSON et renvoie le corps JSON (objet attendu).
   Future<JsonResponse> postJson(
     String path,

@@ -142,7 +142,7 @@ void main() {
   });
 
   group('ApiPlaceRepository', () {
-    test('lit le catalogue paginé, le détail (404 = null) et les catégories', () async {
+    test('lit le catalogue paginé et le détail (404 = null)', () async {
       final adapter = FakeHttpAdapter((options) async {
         final body = switch (options.path) {
           '/api/v1/pois' => {
@@ -152,10 +152,6 @@ void main() {
             'items': [summaryJson],
           },
           '/api/v1/pois/1' => detailJson,
-          '/api/v1/categories' => [
-            {'code': 'museum', 'place_count': 24, 'name_fr': 'Musées'},
-            {'code': 'inconnue', 'place_count': 3},
-          ],
           _ => null,
         };
         return jsonBody(body == null ? 404 : 200, body ?? {'detail': 'Lieu introuvable'});
@@ -169,7 +165,6 @@ void main() {
       expect((await repository.fetchPlace('1'))?.website, 'https://museedelamusique.ma/');
       expect(await repository.fetchPlace('999'), isNull);
       expect(await repository.fetchPlace('palais-bahia'), isNull);
-      expect(await repository.fetchCategoryCounts(), {PlaceCategory.museum: 24});
     });
 
     test('un serveur injoignable lève NetworkException', () async {
@@ -312,6 +307,9 @@ void main() {
       expect(plan.followsStreets, isTrue);
       expect(plan.methodLabel, contains('OSRM'));
       expect(plan.improvementPct, 1.5);
+      expect(plan.visitMinutes, 120);
+      expect(plan.totalMinutes, 136);
+      expect(plan.costMad, 100);
       expect(plan.matches(['2', '1']), isTrue);
       expect(plan.matches(['1', '2']), isFalse);
     });
