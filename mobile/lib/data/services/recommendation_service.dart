@@ -128,7 +128,8 @@ class LocalRecommendationService implements RecommendationService {
     var timeLeft = timeLimit;
     final selected = <Recommendation>[];
     for (final candidate in candidates) {
-      final cost = candidate.place.cost?.value ?? 0;
+      final cost = candidate.place.knownCost?.value ?? 0;
+      if (preferences.budgetMad == 0 && candidate.place.price == CostStatus.paidUnknown) continue;
       final duration = candidate.place.visitDuration?.value ?? fallbackDurationMinutes;
       if (cost > budgetLeft || duration > timeLeft) continue;
       budgetLeft -= cost;
@@ -151,15 +152,15 @@ class LocalRecommendationService implements RecommendationService {
       reasons.add('Lieu incontournable de Marrakech');
     }
 
-    final cost = place.cost;
-    if (cost == null) {
-      reasons.add('Coût inconnu : à vérifier sur place');
-    } else if (cost.value == 0) {
-      score += 0.05;
-      reasons.add('Accès gratuit${_estimateSuffix(cost)}');
-    } else {
-      reasons.add('${Formatters.cost(cost.value)} environ, dans votre budget');
-    }
+    if (place.price == CostStatus.free) score += 0.05;
+    final cost = place.knownCost?.value;
+    reasons.add(switch (place.price) {
+      CostStatus.free => 'Accès gratuit',
+      CostStatus.paid => 'Tarif : $cost MAD',
+      CostStatus.estimated => 'Tarif estimé : environ $cost MAD',
+      CostStatus.paidUnknown => 'Payant : tarif non renseigné',
+      CostStatus.unknown => 'Tarif non renseigné',
+    });
 
     final duration = place.visitDuration;
     if (duration == null) {
@@ -172,8 +173,6 @@ class LocalRecommendationService implements RecommendationService {
 
     return Recommendation(place: place, score: score.clamp(0, 1).toDouble(), reasons: reasons);
   }
-
-  static String _estimateSuffix(SourcedValue<int> value) => value.isFactual ? '' : ' (estimé)';
 }
 
 final recommendationServiceProvider = Provider<RecommendationService>(

@@ -269,7 +269,7 @@ class _SummaryCard extends StatelessWidget {
                     icon: Icons.payments_outlined,
                     label: AppStrings.totalCost,
                     value: summary.totalCostMad == 0
-                        ? 'Gratuit'
+                        ? (summary.missingCostCount > 0 ? AppStrings.noPrice : 'Gratuit')
                         : '≈ ${Formatters.cost(summary.totalCostMad)}',
                   ),
                 ),

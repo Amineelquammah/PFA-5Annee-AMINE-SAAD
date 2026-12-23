@@ -76,8 +76,9 @@ class PlaceFacts extends StatelessWidget {
             const SizedBox(width: 4),
             Flexible(
               child: Text(
-                ProvenanceText.cost(place.cost),
+                ProvenanceText.price(place),
                 style: style,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
             ),

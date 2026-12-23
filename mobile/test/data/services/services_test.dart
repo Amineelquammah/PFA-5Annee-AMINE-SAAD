@@ -87,6 +87,21 @@ void main() {
       expect(result.map((r) => r.place.id), ['osm']);
     });
 
+    test('un lieu payant sans tarif connu est écarté par un budget nul', () async {
+      const paid = Place(
+        id: 'fee-yes',
+        name: 'fee-yes',
+        category: PlaceCategory.garden,
+        location: GeoPoint(31.64, -8),
+        costStatus: CostStatus.paidUnknown,
+      );
+      const service = LocalRecommendationService(LocalPlaceRepository([paid]));
+
+      expect((await service.recommend(const UserPreferences(budgetMad: 0))).items, isEmpty);
+      final kept = (await service.recommend(const UserPreferences(budgetMad: 50))).items.single;
+      expect(kept.reasons, contains('Payant : tarif non renseigné'));
+    });
+
     test('un budget nul ne garde que les lieux gratuits', () async {
       final service = LocalRecommendationService(
         LocalPlaceRepository([_place('payant', cost: 50), _place('gratuit', cost: 0)]),

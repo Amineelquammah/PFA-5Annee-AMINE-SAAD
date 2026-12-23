@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/routes.dart';
 import '../../core/constants/app_strings.dart';
+import '../../core/constants/cuisine_labels.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/fade_slide_in.dart';
 import '../../core/widgets/state_views.dart';
@@ -176,10 +177,15 @@ class _PlaceDetailsView extends ConsumerWidget {
                         const Divider(indent: 56),
                         _InfoRow(
                           icon: Icons.payments_outlined,
-                          title: AppStrings.estimatedCost,
-                          value: place.cost == null ? null : ProvenanceText.cost(place.cost),
-                          missing: '${AppStrings.missingInfo} : coût non renseigné',
-                          source: place.cost,
+                          title: AppStrings.price,
+                          value: place.price == CostStatus.unknown
+                              ? null
+                              : ProvenanceText.price(place),
+                          missing: AppStrings.noPrice,
+                          source: place.knownCost,
+                          note: place.price == CostStatus.paidUnknown
+                              ? AppStrings.paidUnknownNote
+                              : null,
                         ),
                         const Divider(indent: 56),
                         _InfoRow(
@@ -193,6 +199,31 @@ class _PlaceDetailsView extends ConsumerWidget {
                         ),
                         const Divider(indent: 56),
                         _HoursRow(hours: place.openingHours),
+                        // Facultatifs : la ligne n'apparaît que si OSM fournit la valeur.
+                        if (place.cuisine case final cuisine?) ...[
+                          const Divider(indent: 56),
+                          _OptionalRow(
+                            icon: Icons.restaurant_menu,
+                            title: AppStrings.cuisine,
+                            value: CuisineLabels.format(cuisine),
+                          ),
+                        ],
+                        if (place.phone case final phone?) ...[
+                          const Divider(indent: 56),
+                          _OptionalRow(
+                            icon: Icons.phone_outlined,
+                            title: AppStrings.phone,
+                            value: phone.split(';').map((number) => number.trim()).join('\n'),
+                          ),
+                        ],
+                        if (place.website case final website?) ...[
+                          const Divider(indent: 56),
+                          _OptionalRow(
+                            icon: Icons.language,
+                            title: AppStrings.website,
+                            value: website,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -270,6 +301,7 @@ class _InfoRow extends StatelessWidget {
     required this.value,
     required this.missing,
     this.source,
+    this.note,
   });
 
   final IconData icon;
@@ -277,6 +309,9 @@ class _InfoRow extends StatelessWidget {
   final String? value;
   final String missing;
   final SourcedValue<Object?>? source;
+
+  /// Précision affichée sous la valeur quand elle n'a pas de [source].
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
@@ -301,8 +336,36 @@ class _InfoRow extends StatelessWidget {
           if (source != null) ...[
             const SizedBox(height: 2),
             Text(ProvenanceText.explanation(source!), style: muted),
+          ] else if (note != null) ...[
+            const SizedBox(height: 2),
+            Text(note!, style: muted),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Information facultative, en texte sélectionnable pour pouvoir la copier.
+class _OptionalRow extends StatelessWidget {
+  const _OptionalRow({required this.icon, required this.title, required this.value});
+
+  final IconData icon;
+  final String title;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      leading: Icon(icon, color: theme.colorScheme.primary),
+      title: Text(
+        title,
+        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      ),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: SelectableText(value, style: theme.textTheme.titleMedium),
       ),
     );
   }

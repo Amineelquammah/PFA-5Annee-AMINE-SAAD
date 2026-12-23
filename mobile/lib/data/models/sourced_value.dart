@@ -13,6 +13,35 @@ enum ValueOrigin {
   manual,
 }
 
+/// Statut tarifaire d'un lieu (backend/app/services/pricing.py).
+enum CostStatus {
+  /// Gratuité explicite (OSM `fee=no` ou vérifiée).
+  free('free'),
+
+  /// Montant réel connu.
+  paid('paid'),
+
+  /// Déclaré payant (OSM `fee=yes`), montant inconnu.
+  paidUnknown('paid_unknown'),
+
+  /// Montant par défaut de la catégorie : jamais un prix officiel.
+  estimated('estimated'),
+
+  /// Aucune information fiable.
+  unknown('unknown');
+
+  const CostStatus(this.code);
+
+  final String code;
+
+  static CostStatus? fromCode(String? code) {
+    for (final status in values) {
+      if (status.code == code) return status;
+    }
+    return null;
+  }
+}
+
 /// Valeur accompagnée de sa provenance.
 class SourcedValue<T> {
   const SourcedValue(this.value, this.origin, {this.basis});

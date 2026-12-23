@@ -10,7 +10,7 @@ import numpy as np
 from sqlalchemy.orm import Session
 
 from app.models import Poi
-from app.models.enums import ValueOrigin
+from app.models.enums import KNOWN_HOURS_STATUSES
 from app.recommendation.embeddings import load_matrix
 from app.recommendation.encoder import Encoder
 from app.recommendation.scoring import Candidate, Preferences, rank, visit_time
@@ -23,19 +23,21 @@ from app.schemas.recommendation import (
     RecommendedPlace,
 )
 from app.services.poi_service import PoiFilters, base_query, summary_values
+from app.services.pricing import CostStatus, pricing, unpriced_paid_warning
 
 
 def _candidate(poi: Poi) -> Candidate:
+    cost_status, cost = pricing(poi.estimated_cost_mad, poi.cost_origin, poi.tags)
     return Candidate(
         id=poi.id,
         category_code=poi.category.code,
         category_label=poi.category.name_fr,
-        cost_mad=None if poi.estimated_cost_mad is None else float(poi.estimated_cost_mad),
-        cost_estimated=poi.cost_origin != ValueOrigin.OSM,
+        cost_mad=None if cost is None else float(cost),
+        cost_status=cost_status,
         duration_min=poi.visit_duration_min,
         notoriety=None if poi.osm_notoriety_proxy is None else float(poi.osm_notoriety_proxy),
         quality=None if poi.rank_score is None else float(poi.rank_score),
-        hours_known=poi.opening_hours is not None,
+        hours_known=poi.hours_status in KNOWN_HOURS_STATUSES,
     )
 
 
@@ -100,6 +102,9 @@ def recommend(
         warnings.append("Aucun lieu ne respecte ces contraintes de budget et de temps")
 
     plan = [r for r in ranked if r.in_plan]
+    unpriced = sum(r.candidate.cost_status is CostStatus.PAID_UNKNOWN for r in plan)
+    if unpriced:
+        warnings.append(unpriced_paid_warning(unpriced))
     items = [
         RecommendedPlace(
             place=summaries[r.candidate.id],

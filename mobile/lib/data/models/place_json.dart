@@ -27,6 +27,7 @@ abstract final class PlaceJson {
         description: json['description'] as String?,
         address: formatAddress(json['address'] as Map<String, dynamic>?),
         cost: _sourced(json['cost_mad'] as Map<String, dynamic>?),
+        costStatus: CostStatus.fromCode(json['cost_status'] as String?),
         visitDuration: _sourced(json['visit_duration_min'] as Map<String, dynamic>?),
         openingHours: hoursFromJson(json['opening_hours'] as Map<String, dynamic>?),
         isPopular: notoriety != null && notoriety >= popularThreshold,
@@ -57,14 +58,12 @@ abstract final class PlaceJson {
     );
   }
 
-  /// « 5 Derb Hammam, 40000 » à partir des éléments présents ; `null` si rien d'utile.
+  /// « 5 Derb Hammam, 40000 Marrakech » à partir des éléments présents ; `null` si rien d'utile.
   static String? formatAddress(Map<String, dynamic>? address) {
     if (address == null) return null;
     final street = [address['housenumber'], address['street']].whereType<String>().join(' ');
-    final parts = [
-      if (street.isNotEmpty) street,
-      if (address['postcode'] case final String postcode) postcode,
-    ];
+    final locality = [address['postcode'], address['city']].whereType<String>().join(' ');
+    final parts = [if (street.isNotEmpty) street, if (locality.isNotEmpty) locality];
     return parts.isEmpty ? null : parts.join(', ');
   }
 
