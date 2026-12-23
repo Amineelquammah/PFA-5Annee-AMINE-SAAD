@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/constants/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../data/models/place.dart';
 import '../../../data/models/sourced_value.dart';
 
 /// Textes affichés selon la provenance d'une valeur (règles de l'ADR 006, D6).
@@ -14,11 +16,16 @@ abstract final class ProvenanceText {
     ValueOrigin.manual => 'Vérifié',
   };
 
-  /// « 100 MAD », « ≈ 100 MAD », « Gratuit (estimé) » ou « Non renseigné ».
-  static String cost(SourcedValue<int>? cost) {
-    if (cost == null) return 'Non renseigné';
-    if (cost.isFactual) return Formatters.cost(cost.value);
-    return cost.value == 0 ? 'Gratuit (estimé)' : '≈ ${Formatters.cost(cost.value)}';
+  /// Tarif d'un lieu : « Gratuit » est réservé à une gratuité explicite.
+  static String price(Place place) {
+    final amount = place.knownCost?.value;
+    return switch (place.price) {
+      CostStatus.free => 'Gratuit',
+      CostStatus.paid when amount != null => Formatters.cost(amount),
+      CostStatus.estimated when amount != null => 'Tarif estimé : ≈ ${Formatters.cost(amount)}',
+      CostStatus.paidUnknown => AppStrings.paidUnknownPrice,
+      _ => AppStrings.noPrice,
+    };
   }
 
   /// « 45 min » ou « ≈ 45 min » ou « Non renseignée ».

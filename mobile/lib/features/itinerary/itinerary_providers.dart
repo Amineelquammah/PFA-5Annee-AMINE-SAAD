@@ -126,7 +126,7 @@ final itinerarySummaryProvider = FutureProvider<ItinerarySummary>((ref) async {
   var missingDuration = 0;
   var estimates = false;
   for (final stop in stops) {
-    if (stop.cost case final SourcedValue<int> value) {
+    if (stop.knownCost case final SourcedValue<int> value) {
       cost += value.value;
       estimates |= !value.isFactual;
     } else {

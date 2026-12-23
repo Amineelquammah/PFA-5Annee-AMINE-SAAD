@@ -21,6 +21,7 @@ from app.routing.providers import (
 )
 from app.schemas.itinerary import ItineraryRequest, ItineraryResponse, ItineraryStopOut
 from app.services.poi_service import load_pois_by_ids
+from app.services.pricing import CostStatus, unpriced_paid_warning
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,10 @@ def plan_itinerary(
         warnings.append(f"Durée de visite inconnue comptée {DEFAULT_VISIT_MIN} min")
     if any(s.place.hours_status in ("unknown", "osm_unparsed") for s in stops):
         warnings.append("Horaires non confirmés pour certaines étapes : vérifier avant de partir")
+
+    unpriced = sum(s.place.cost_status is CostStatus.PAID_UNKNOWN for s in stops)
+    if unpriced:
+        warnings.append(unpriced_paid_warning(unpriced))
 
     total_distance = sum(d for d, _ in route.legs)
     total_travel = sum(t for _, t in route.legs)

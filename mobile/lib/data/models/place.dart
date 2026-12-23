@@ -63,6 +63,7 @@ class Place {
     this.description,
     this.address,
     this.cost,
+    this.costStatus,
     this.visitDuration,
     this.openingHours,
     this.isPopular = false,
@@ -82,6 +83,25 @@ class Place {
 
   /// Coût d'entrée ou budget moyen par personne, en dirhams (MAD).
   final SourcedValue<int>? cost;
+
+  /// Statut tarifaire du backend ; `null` pour le catalogue local (voir [price]).
+  final CostStatus? costStatus;
+
+  /// Statut affiché. Sans statut du backend, il est déduit de [cost] : une
+  /// estimation à 0 MAD n'est jamais une gratuité confirmée.
+  CostStatus get price {
+    if (costStatus case final status?) return status;
+    final cost = this.cost;
+    if (cost == null || (!cost.isFactual && cost.value == 0)) return CostStatus.unknown;
+    if (!cost.isFactual) return CostStatus.estimated;
+    return cost.value == 0 ? CostStatus.free : CostStatus.paid;
+  }
+
+  /// Montant additionnable (gratuit, réel ou estimé) ; `null` si le tarif est inconnu.
+  SourcedValue<int>? get knownCost => switch (price) {
+    CostStatus.free || CostStatus.paid || CostStatus.estimated => cost,
+    CostStatus.paidUnknown || CostStatus.unknown => null,
+  };
 
   /// Durée de visite, en minutes. Toujours estimée (aucun tag OSM ne la fournit).
   final SourcedValue<int>? visitDuration;

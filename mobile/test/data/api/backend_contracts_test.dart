@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marrakech_tourisme/data/api/api_client.dart';
 import 'package:marrakech_tourisme/data/api/api_exception.dart';
@@ -9,6 +10,7 @@ import 'package:marrakech_tourisme/data/models/user_preferences.dart';
 import 'package:marrakech_tourisme/data/repositories/place_repository.dart';
 import 'package:marrakech_tourisme/data/services/itinerary_service.dart';
 import 'package:marrakech_tourisme/data/services/recommendation_service.dart';
+import 'package:marrakech_tourisme/features/recommendations/recommendations_providers.dart';
 
 import '../../helpers/fakes.dart';
 
@@ -23,6 +25,7 @@ const summaryJson = {
   'latitude': 31.6293595,
   'longitude': -7.9887794,
   'cost_mad': {'value': 50.0, 'origin': 'estimated', 'basis': 'défaut de la catégorie museum'},
+  'cost_status': 'estimated',
   'visit_duration_min': {'value': 60.0, 'origin': 'estimated', 'basis': null},
   'hours_status': 'osm_parsed',
   'rank': 1,
@@ -82,7 +85,7 @@ void main() {
       expect(place.cost?.origin, ValueOrigin.estimated);
       expect(place.cost?.isFactual, isFalse);
       expect(place.visitDuration?.value, 60);
-      expect(place.address, '5 Derb Hammam, 40000');
+      expect(place.address, '5 Derb Hammam, 40000 Marrakech');
       expect(place.isPopular, isTrue);
       expect(place.rank, 1);
       expect(place.website, 'https://museedelamusique.ma/');
@@ -115,6 +118,44 @@ void main() {
 
       final always = PlaceJson.hoursFromJson({'origin': 'osm', 'raw': '24/7', 'is_24_7': true});
       expect(always?.lines, ['Ouvert 24 h/24, 7 j/7']);
+    });
+
+    test('statut tarifaire du backend, et repli sans ce champ', () {
+      Place read(String? status, Map<String, Object?>? cost) =>
+          PlaceJson.fromJson({...summaryJson, 'cost_status': status, 'cost_mad': cost});
+      const zeroOsm = {'value': 0.0, 'origin': 'osm', 'basis': 'tag fee=no'};
+      const zeroEstimated = {'value': 0.0, 'origin': 'estimated', 'basis': null};
+
+      expect(PlaceJson.fromJson(summaryJson).price, CostStatus.estimated);
+      expect(read('paid_unknown', null).price, CostStatus.paidUnknown);
+      expect(read('paid_unknown', null).knownCost, isNull);
+      expect(read('free', zeroOsm).price, CostStatus.free);
+      expect(read('unknown', null).price, CostStatus.unknown);
+      expect(read(null, zeroOsm).price, CostStatus.free);
+      expect(read(null, zeroEstimated).price, CostStatus.unknown);
+      expect(read(null, null).price, CostStatus.unknown);
+    });
+
+    test('horaires saisonniers sans grille : valeur OSM brute', () {
+      final hours = PlaceJson.hoursFromJson({
+        'origin': 'osm',
+        'raw': 'Oct-Apr: 08:00-17:30; May-Sep: 08:00-18:00',
+        'weekly': null,
+        'is_24_7': false,
+      });
+      expect(hours?.origin, ValueOrigin.osm);
+      expect(hours?.lines, ['Oct-Apr: 08:00-17:30; May-Sep: 08:00-18:00']);
+    });
+
+    test('adresse : seulement les éléments présents, jamais inventée', () {
+      expect(
+        PlaceJson.formatAddress({'street': 'Rue Mouassine', 'city': 'Marrakech'}),
+        'Rue Mouassine, Marrakech',
+      );
+      expect(PlaceJson.formatAddress({'street': 'Bab Agnou'}), 'Bab Agnou');
+      expect(PlaceJson.formatAddress({'postcode': '40000'}), '40000');
+      expect(PlaceJson.formatAddress(const {}), isNull);
+      expect(PlaceJson.formatAddress(null), isNull);
     });
 
     test('les 9 codes du backend correspondent à une catégorie', () {
@@ -244,6 +285,29 @@ void main() {
       expect(result.items, hasLength(2));
       expect(result.items.first.similarity, 0.75);
       expect(result.plan.map((r) => r.place.id), ['1']);
+    });
+
+    test('« Seulement les horaires connus » est transmis au backend', () async {
+      final adapter = FakeHttpAdapter(
+        (options) async =>
+            jsonBody(200, {'method': 'popularity', 'items': <Object>[], 'warnings': <String>[]}),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          recommendationServiceProvider.overrideWithValue(
+            ApiRecommendationService(_client(adapter)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      for (final value in [true, false]) {
+        container.read(preferencesProvider.notifier).setKnownHoursOnly(value);
+        await container.read(recommendationsProvider.notifier).generate();
+        expect(container.read(recommendationsProvider).hasError, isFalse);
+        final body = adapter.requests.last.data as Map<String, Object?>;
+        expect(body['known_hours_only'], value);
+      }
     });
 
     test('mode de repli et avertissements', () {

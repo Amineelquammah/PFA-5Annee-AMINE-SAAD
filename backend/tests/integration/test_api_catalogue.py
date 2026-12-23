@@ -137,6 +137,92 @@ def test_filters_by_category_query_and_cost(client: TestClient, catalogue) -> No
     assert names(known_hours_only=True) == ["Musée Jemaa"]
 
 
+@pytest.mark.parametrize(
+    ("status", "raw", "weekly", "assumed", "known"),
+    [
+        (HoursStatus.VERIFIED, None, WEEKLY, None, True),
+        (HoursStatus.OSM_PARSED, "Mo-Tu 09:00-17:00", WEEKLY, None, True),
+        (HoursStatus.OSM_PARSED, "Oct-Apr: 08:00-17:30", None, None, True),  # saisonniers
+        (HoursStatus.OSM_UNPARSED, "sur rendez-vous", None, None, False),
+        (HoursStatus.UNKNOWN, None, None, None, False),
+        (HoursStatus.UNKNOWN, None, None, {"raw": "Mo-Tu 09:00-17:00", "weekly": WEEKLY}, False),
+    ],
+)
+def test_known_hours_filter_follows_hours_status(
+    client: TestClient, db_session: Session, catalogue, status, raw, weekly, assumed, known
+) -> None:
+    # Colonnes JSONB affectées explicitement : None y devient un null JSON, comme dans le
+    # catalogue chargé par l'ETL (IS NOT NULL y est vrai même sans horaires).
+    place = _poi(
+        catalogue["koutoubia"].category,
+        10,
+        "Lieu testé",
+        KOUTOUBIA,
+        hours_status=status,
+        opening_hours_raw=raw,
+        opening_hours=weekly,
+        assumed_opening_hours=assumed,
+    )
+    db_session.add(place)
+    db_session.flush()
+
+    body = client.get("/api/v1/pois", params={"known_hours_only": True}).json()
+    names = [p["name"] for p in body["items"]]
+    assert ("Lieu testé" in names) is known
+    assert body["total"] == len(names) == (2 if known else 1)
+    assert client.get("/api/v1/pois").json()["total"] == 4  # sans filtre : tous les lieux
+
+
+@pytest.mark.parametrize(
+    ("cost", "origin", "tags", "status", "amount", "max_costs"),
+    [
+        # max_costs : plafonds (0, 40, 100) pour lesquels le lieu est conservé
+        ("0", ValueOrigin.ESTIMATED, {"fee": "yes"}, "paid_unknown", None, {40, 100}),
+        ("50", ValueOrigin.ESTIMATED, {"fee": "yes"}, "paid_unknown", None, {40, 100}),
+        ("100", ValueOrigin.OSM, {"fee": "yes"}, "paid", 100, {100}),
+        ("0", ValueOrigin.OSM, {"fee": "no"}, "free", 0, {0, 40, 100}),
+        ("50", ValueOrigin.ESTIMATED, {}, "estimated", 50, {100}),
+        ("0", ValueOrigin.ESTIMATED, {}, "unknown", None, {0, 40, 100}),
+        (None, None, {}, "unknown", None, {0, 40, 100}),
+        (None, None, {"fee": "yes"}, "paid_unknown", None, {40, 100}),
+    ],
+)
+def test_cost_status_and_max_cost(
+    client: TestClient,
+    db_session: Session,
+    catalogue,
+    cost,
+    origin,
+    tags,
+    status,
+    amount,
+    max_costs,
+) -> None:
+    place = _poi(
+        catalogue["koutoubia"].category,
+        10,
+        "Lieu testé",
+        KOUTOUBIA,
+        estimated_cost_mad=None if cost is None else Decimal(cost),
+        cost_origin=origin,
+        tags=tags,
+    )
+    db_session.add(place)
+    db_session.flush()
+
+    body = client.get(f"/api/v1/pois/{place.id}").json()
+    assert body["cost_status"] == status
+    assert (body["cost_mad"] or {}).get("value") == amount
+
+    kept = {
+        limit
+        for limit in (0, 40, 100)
+        if place.id
+        in [p["id"] for p in client.get("/api/v1/pois", params={"max_cost": limit}).json()["items"]]
+    }
+    assert kept == max_costs
+
+
 def test_distance_sort_and_radius(client: TestClient, catalogue) -> None:
     params = {"lat": JEMAA[0], "lon": JEMAA[1], "sort": "distance"}
     items = client.get("/api/v1/pois", params=params).json()["items"]
@@ -170,6 +256,41 @@ def test_poi_detail_with_osm_hours(client: TestClient, catalogue) -> None:
     assert body["opening_hours"]["origin"] == "osm"
     assert body["opening_hours"]["raw"] == "Mo-Tu 09:00-17:00"
     assert body["opening_hours"]["weekly"] == WEEKLY
+
+
+@pytest.mark.parametrize(
+    ("status", "assumed", "origin"),
+    [
+        (HoursStatus.OSM_PARSED, False, "osm"),  # saisonniers : valides, sans grille unique
+        (HoursStatus.OSM_PARSED, True, "osm"),  # l'observation prime sur l'hypothèse
+        (HoursStatus.UNKNOWN, False, "osm"),
+        (HoursStatus.UNKNOWN, True, "assumed"),  # valeur non interprétée : hypothèse conservée
+    ],
+)
+def test_poi_detail_with_raw_hours_only(
+    client: TestClient, db_session: Session, catalogue, status, assumed, origin
+) -> None:
+    raw = "Oct-Apr: 08:00-17:30; May-Sep: 08:00-18:00"
+    poi = catalogue["majorelle"]
+    poi.opening_hours_raw = raw
+    poi.hours_status = status
+    if not assumed:
+        poi.assumed_opening_hours = None
+    db_session.flush()
+
+    hours = client.get(f"/api/v1/pois/{poi.id}").json()["opening_hours"]
+    assert hours["origin"] == origin
+    if origin == "osm":
+        assert hours["raw"] == raw
+        assert hours["weekly"] is None
+        assert hours["is_24_7"] is False
+    else:
+        assert hours["weekly"] == WEEKLY
+
+
+def test_poi_detail_without_any_hours(client: TestClient, catalogue) -> None:
+    body = client.get(f"/api/v1/pois/{catalogue['koutoubia'].id}").json()
+    assert body["opening_hours"] is None
 
 
 def test_poi_detail_with_assumed_hours(client: TestClient, catalogue) -> None:

@@ -26,6 +26,10 @@ class HoursStatus(StrEnum):
     UNKNOWN = "unknown"
 
 
+# Horaires réellement connus ; pour les autres statuts, ils sont absents ou supposés.
+KNOWN_HOURS_STATUSES = (HoursStatus.VERIFIED, HoursStatus.OSM_PARSED)
+
+
 class CurationStatus(StrEnum):
     AUTO = "auto"
     REVIEWED = "reviewed"

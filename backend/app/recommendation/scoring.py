@@ -10,11 +10,14 @@ score = w_sem × pertinence + w_pop × notoriété + w_cat × catégorie préfé
 
 Contraintes : un lieu dont le coût dépasse le budget, ou la durée le temps de visite, est écarté ;
 le programme retient ensuite, dans l'ordre du score, les lieux qui tiennent dans le budget et le
-temps restants.
+temps restants. Un tarif inconnu compte pour 0, mais un lieu déclaré payant est écarté quand le
+budget est nul.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+
+from app.services.pricing import CostStatus
 
 # Part du temps disponible consacrée aux visites (le reste : trajets et pauses).
 VISIT_TIME_SHARE = {"relaxed": 0.6, "balanced": 0.75, "intense": 0.9}
@@ -30,7 +33,7 @@ class Candidate:
     category_code: str
     category_label: str
     cost_mad: float | None
-    cost_estimated: bool
+    cost_status: CostStatus
     duration_min: int | None
     notoriety: float | None
     quality: float | None
@@ -65,6 +68,8 @@ def visit_time(prefs: Preferences) -> int | None:
 def fits_alone(candidate: Candidate, prefs: Preferences) -> bool:
     if prefs.budget_mad is not None and (candidate.cost_mad or 0) > prefs.budget_mad:
         return False
+    if prefs.budget_mad == 0 and candidate.cost_status is CostStatus.PAID_UNKNOWN:
+        return False
     limit = visit_time(prefs)
     duration = candidate.duration_min or FALLBACK_DURATION_MIN
     return limit is None or duration <= limit
@@ -87,6 +92,20 @@ def _weights(prefs: Preferences) -> dict[str, float]:
     return {key: value / total for key, value in weights.items()}
 
 
+def _cost_reason(c: Candidate) -> str:
+    match c.cost_status:
+        case CostStatus.FREE:
+            return "Accès gratuit"
+        case CostStatus.PAID:
+            return f"Tarif : {c.cost_mad:.0f} MAD"
+        case CostStatus.ESTIMATED:
+            return f"Tarif estimé : environ {c.cost_mad:.0f} MAD"
+        case CostStatus.PAID_UNKNOWN:
+            return "Payant : tarif non renseigné"
+        case _:
+            return "Tarif non renseigné"
+
+
 def _reasons(c: Candidate, prefs: Preferences, relevance: float, method: str) -> list[str]:
     reasons: list[str] = []
     if prefs.has_interests and c.relevance is not None and relevance >= 0.5:
@@ -100,13 +119,7 @@ def _reasons(c: Candidate, prefs: Preferences, relevance: float, method: str) ->
         reasons.append(f"Catégorie préférée : {c.category_label}")
     if (c.notoriety or 0) >= 0.5:
         reasons.append("Lieu très documenté (Wikipédia, Wikidata)")
-    if c.cost_mad is None:
-        reasons.append("Coût inconnu : à vérifier sur place")
-    elif c.cost_mad == 0:
-        reasons.append("Accès gratuit" + (" (estimé)" if c.cost_estimated else ""))
-    else:
-        suffix = " (estimation)" if c.cost_estimated else ""
-        reasons.append(f"Environ {c.cost_mad:.0f} MAD{suffix}")
+    reasons.append(_cost_reason(c))
     if c.duration_min is not None:
         reasons.append(f"Environ {c.duration_min} min de visite")
     if c.hours_known:

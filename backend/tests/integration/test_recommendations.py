@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.recommendations import encoder_dependency
 from app.main import app
 from app.models import Category, Poi
-from app.models.enums import CoordPrecision, OsmType, SelectionPhase, ValueOrigin
+from app.models.enums import CoordPrecision, HoursStatus, OsmType, SelectionPhase, ValueOrigin
 from app.recommendation.embeddings import embed_active_pois, load_matrix
 from app.recommendation.encoder import EMBEDDING_DIM, model_cache_dir
 from app.recommendation.text import normalize_words
@@ -220,7 +220,56 @@ def test_only_preferred_categories(client: TestClient, places, fake_encoder) -> 
     body = _post(client, categories=["garden_park"], only_preferred_categories=True)
     assert _names(body) == ["Jardin secret"]
     assert "Catégorie préférée : Jardins" in body["items"][0]["reasons"]
-    assert "Coût inconnu : à vérifier sur place" in body["items"][0]["reasons"]
+    assert "Tarif non renseigné" in body["items"][0]["reasons"]
+
+
+def test_known_hours_only_and_reasons(
+    client: TestClient, db_session: Session, places, fake_encoder
+) -> None:
+    weekly = {"mo": [{"start": "09:00", "end": "17:00", "state": "open"}]}
+    known = "Horaires d'ouverture connus (OpenStreetMap)"
+    # art : horaires saisonniers OSM ; tajine : horaires supposés ; garden : aucun horaire.
+    for name, status, raw, assumed in (
+        ("art", HoursStatus.OSM_PARSED, "Oct-Apr: 08:00-17:30", None),
+        ("tajine", HoursStatus.UNKNOWN, None, {"raw": "Mo 09:00-17:00", "weekly": weekly}),
+        ("garden", HoursStatus.UNKNOWN, None, None),
+    ):
+        places[name].hours_status = status
+        places[name].opening_hours_raw = raw
+        places[name].opening_hours = {}  # force l'écriture du null JSON, comme l'ETL
+        db_session.flush()
+        places[name].opening_hours = None
+        places[name].assumed_opening_hours = assumed
+    db_session.flush()
+
+    everything = _post(client)["items"]
+    assert len(everything) == 3
+    announced = {i["place"]["name"] for i in everything if known in i["reasons"]}
+    assert announced == {"Musée d'art islamique"}  # jamais pour des horaires supposés ou absents
+
+    filtered = _post(client, known_hours_only=True)
+    assert [i["place"]["name"] for i in filtered["items"]] == ["Musée d'art islamique"]
+    assert filtered["plan"]["place_ids"] == [places["art"].id]
+
+
+def test_paid_place_without_price_is_never_free(
+    client: TestClient, db_session: Session, places, fake_encoder
+) -> None:
+    art = places["art"]
+    art.tags = {**art.tags, "fee": "yes"}  # payant ; 50 MAD n'est que le défaut de la catégorie
+    db_session.flush()
+
+    body = _post(client, budget_mad=200)
+    item = next(i for i in body["items"] if i["place"]["id"] == art.id)
+    assert item["in_plan"]
+    assert item["place"]["cost_status"] == "paid_unknown"
+    assert item["place"]["cost_mad"] is None
+    assert "Payant : tarif non renseigné" in item["reasons"]
+    assert body["plan"]["total_cost_mad"] == 150  # tajine seul : aucun prix inventé
+    assert "1 lieu payant sans tarif connu : non compté dans le coût total" in body["warnings"]
+
+    free_only = _post(client, budget_mad=0)
+    assert art.id not in [i["place"]["id"] for i in free_only["items"]]
 
 
 def test_impossible_constraints_give_warning(client: TestClient, places, fake_encoder) -> None:

@@ -100,6 +100,17 @@ def test_order_is_optimized_from_first_place(client: TestClient, places, haversi
     assert body["geometry"][0] == pytest.approx(list(POSITIONS["A"]))
 
 
+def test_paid_place_without_price_is_not_counted(
+    client: TestClient, db_session: Session, places, haversine
+) -> None:
+    places["B"].tags = {"fee": "yes"}  # payant ; 20 MAD n'est que le défaut de la catégorie
+    db_session.flush()
+    body = client.post("/api/v1/itineraries", json={"poi_ids": _ids(places, "A", "B")}).json()
+    assert [s["place"]["cost_status"] for s in body["stops"]] == ["estimated", "paid_unknown"]
+    assert body["total_cost_mad"] == 20
+    assert "1 lieu payant sans tarif connu : non compté dans le coût total" in body["warnings"]
+
+
 def test_explicit_start_and_return(client: TestClient, places, haversine) -> None:
     payload = {
         "poi_ids": _ids(places, "B", "C"),

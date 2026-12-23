@@ -6,6 +6,7 @@ import pytest
 from app.recommendation.embeddings import validate_vectors
 from app.recommendation.scoring import Candidate, Preferences, rank, visit_time
 from app.recommendation.text import normalize_words, poi_text
+from app.services.pricing import CostStatus
 
 
 def cand(pid: int, **extra) -> Candidate:
@@ -14,7 +15,7 @@ def cand(pid: int, **extra) -> Candidate:
         "category_code": "museum",
         "category_label": "Musées",
         "cost_mad": 50.0,
-        "cost_estimated": True,
+        "cost_status": CostStatus.ESTIMATED,
         "duration_min": 60,
         "notoriety": 0.5,
         "quality": 0.5,
@@ -86,10 +87,17 @@ def test_time_constraint_uses_pace_share() -> None:
 
 
 def test_missing_values_are_handled() -> None:
-    candidate = cand(1, cost_mad=None, duration_min=None, notoriety=None, quality=None)
+    candidate = cand(
+        1,
+        cost_mad=None,
+        cost_status=CostStatus.UNKNOWN,
+        duration_min=None,
+        notoriety=None,
+        quality=None,
+    )
     [scored] = rank([candidate], prefs(budget_mad=0, available_minutes=120), "popularity")
     assert scored.in_plan  # coût inconnu compté 0, durée inconnue comptée 60 min
-    assert "Coût inconnu : à vérifier sur place" in scored.reasons
+    assert "Tarif non renseigné" in scored.reasons
 
 
 def test_no_eligible_place_gives_empty_result() -> None:
@@ -101,9 +109,30 @@ def test_plan_without_limits_is_capped() -> None:
     assert sum(s.in_plan for s in result) == 8
 
 
-def test_reasons_mark_estimates_and_free_access() -> None:
-    [scored] = rank([cand(1, cost_mad=0.0, hours_known=True)], prefs(), "popularity")
-    assert "Accès gratuit (estimé)" in scored.reasons
+@pytest.mark.parametrize(
+    ("status", "cost", "reason"),
+    [
+        (CostStatus.FREE, 0.0, "Accès gratuit"),
+        (CostStatus.PAID, 100.0, "Tarif : 100 MAD"),
+        (CostStatus.ESTIMATED, 50.0, "Tarif estimé : environ 50 MAD"),
+        (CostStatus.PAID_UNKNOWN, None, "Payant : tarif non renseigné"),
+        (CostStatus.UNKNOWN, None, "Tarif non renseigné"),
+    ],
+)
+def test_price_reason_follows_status(status, cost, reason) -> None:
+    [scored] = rank([cand(1, cost_mad=cost, cost_status=status)], prefs(), "popularity")
+    assert reason in scored.reasons
+    assert any("gratuit" in r for r in scored.reasons) is (status is CostStatus.FREE)
+
+
+def test_declared_paid_place_is_excluded_only_by_a_null_budget() -> None:
+    paid = cand(1, cost_mad=None, cost_status=CostStatus.PAID_UNKNOWN)
+    assert rank([paid], prefs(budget_mad=0), "popularity") == []
+    assert ids(rank([paid], prefs(budget_mad=10), "popularity")) == [1]
+
+
+def test_reasons_mark_hours_and_notoriety() -> None:
+    [scored] = rank([cand(1, hours_known=True)], prefs(), "popularity")
     assert "Horaires d'ouverture connus (OpenStreetMap)" in scored.reasons
     assert "Lieu très documenté (Wikipédia, Wikidata)" in scored.reasons
 

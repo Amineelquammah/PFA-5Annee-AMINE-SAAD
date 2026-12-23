@@ -126,7 +126,7 @@ class HomeScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
             SizedBox(
-              height: 256,
+              height: 276, // tarif sur deux lignes au plus
               child: switch (places) {
                 AsyncData(:final value) => ListView.separated(
                   key: const Key('popular-places'),

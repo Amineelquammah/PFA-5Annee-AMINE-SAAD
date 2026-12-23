@@ -127,15 +127,22 @@ void main() {
     final bahia = marrakechPlaces.firstWhere((p) => p.id == 'palais-bahia');
     final jemaa = marrakechPlaces.firstWhere((p) => p.id == 'jemaa-el-fna');
 
-    expect(ProvenanceText.cost(bahia.cost), '≈ 100 MAD');
-    expect(ProvenanceText.cost(jemaa.cost), 'Gratuit (estimé)');
+    expect(ProvenanceText.price(bahia), 'Tarif estimé : ≈ 100 MAD');
+    // Une estimation à 0 MAD n'est pas une gratuité confirmée.
+    expect(ProvenanceText.price(jemaa), 'Tarif non renseigné');
     expect(ProvenanceText.duration(bahia.visitDuration), '≈ 1 h 15');
-    expect(ProvenanceText.cost(null), 'Non renseigné');
   });
 
   test('une valeur réelle (OSM) s’affiche sans « ≈ »', () {
     const osm = SourcedValue(100, ValueOrigin.osm, basis: 'charge=100 MAD');
-    expect(ProvenanceText.cost(osm), '100 MAD');
+    const place = Place(
+      id: '7',
+      name: 'Palais Bahia',
+      category: PlaceCategory.monument,
+      location: GeoPoint(31.62, -7.98),
+      cost: osm,
+    );
+    expect(ProvenanceText.price(place), '100 MAD');
     expect(ProvenanceText.explanation(osm), startsWith('Donnée OpenStreetMap'));
   });
 }

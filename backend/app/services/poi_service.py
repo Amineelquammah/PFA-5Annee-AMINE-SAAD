@@ -9,10 +9,11 @@ from decimal import Decimal
 from typing import Any
 
 from geoalchemy2 import Geography, Geometry
-from sqlalchemy import Select, cast, func, null, or_, select
+from sqlalchemy import Select, and_, cast, func, not_, null, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Category, Poi
+from app.models.enums import KNOWN_HOURS_STATUSES, HoursStatus
 from app.schemas.poi import (
     CategoryOut,
     CategoryRef,
@@ -22,6 +23,7 @@ from app.schemas.poi import (
     PoiSummary,
     SourcedNumber,
 )
+from app.services.pricing import FACTUAL_ORIGINS, pricing
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,20 @@ def _sourced(value: Any, origin: Any, enriched: dict[str, Any], key: str) -> Sou
         return None
     basis = (enriched.get("values") or {}).get(key, {}).get("basis")
     return SourcedNumber(value=float(value), origin=origin and str(origin), basis=basis)
+
+
+def _within_cost(max_cost_mad: float):
+    """Coût maximal, avec les règles de app.services.pricing : un montant inconnu est conservé, sauf
+    un lieu déclaré payant quand seul le gratuit est demandé."""
+    paid = func.lower(func.trim(func.coalesce(Poi.tags["fee"].astext, ""))) == "yes"
+    estimated = Poi.cost_origin.not_in(FACTUAL_ORIGINS)
+    unknown = or_(
+        Poi.estimated_cost_mad.is_(None),
+        and_(paid, or_(estimated, Poi.estimated_cost_mad == 0)),
+        and_(estimated, Poi.estimated_cost_mad == 0),
+    )
+    kept = and_(unknown, not_(paid)) if max_cost_mad == 0 else unknown
+    return or_(kept, and_(not_(unknown), Poi.estimated_cost_mad <= max_cost_mad))
 
 
 def list_categories(db: Session) -> list[CategoryOut]:
@@ -108,9 +124,7 @@ def base_query(filters: PoiFilters) -> Select:
             )
         )
     if filters.max_cost_mad is not None:
-        stmt = stmt.where(
-            or_(Poi.estimated_cost_mad.is_(None), Poi.estimated_cost_mad <= filters.max_cost_mad)
-        )
+        stmt = stmt.where(_within_cost(filters.max_cost_mad))
     if filters.max_duration_min is not None:
         stmt = stmt.where(
             or_(
@@ -119,7 +133,8 @@ def base_query(filters: PoiFilters) -> Select:
             )
         )
     if filters.known_hours_only:
-        stmt = stmt.where(Poi.opening_hours.is_not(None))
+        # Pas opening_hours IS NOT NULL : la colonne contient un null JSON quand ils sont absents.
+        stmt = stmt.where(Poi.hours_status.in_(KNOWN_HOURS_STATUSES))
     if (
         filters.radius_m is not None
         and filters.latitude is not None
@@ -133,6 +148,7 @@ def base_query(filters: PoiFilters) -> Select:
 
 def summary_values(poi: Poi, lat: float, lon: float, distance: Any) -> dict[str, Any]:
     enriched = poi.enriched or {}
+    cost_status, cost = pricing(poi.estimated_cost_mad, poi.cost_origin, poi.tags)
     return {
         "id": poi.id,
         "place_id": poi.place_id,
@@ -144,7 +160,8 @@ def summary_values(poi: Poi, lat: float, lon: float, distance: Any) -> dict[str,
         ),
         "latitude": lat,
         "longitude": lon,
-        "cost_mad": _sourced(poi.estimated_cost_mad, poi.cost_origin, enriched, "cost_mad"),
+        "cost_mad": _sourced(cost, poi.cost_origin, enriched, "cost_mad"),
+        "cost_status": cost_status,
         "visit_duration_min": _sourced(
             poi.visit_duration_min, poi.duration_origin, enriched, "visit_duration_min"
         ),
@@ -184,7 +201,12 @@ def load_pois_by_ids(db: Session, ids: list[int]) -> list[PoiSummary]:
 
 def _opening_hours(poi: Poi) -> OpeningHoursOut | None:
     values = (poi.enriched or {}).get("values") or {}
-    if poi.opening_hours is not None:
+    assumed = poi.assumed_opening_hours
+    # Horaires OSM sans grille hebdomadaire unique (saisonniers) : seule la valeur brute existe.
+    raw_only = bool(poi.opening_hours_raw) and (
+        poi.hours_status is HoursStatus.OSM_PARSED or not assumed
+    )
+    if poi.opening_hours is not None or raw_only:
         return OpeningHoursOut(
             origin="osm",
             raw=poi.opening_hours_raw,
@@ -192,7 +214,6 @@ def _opening_hours(poi: Poi) -> OpeningHoursOut | None:
             is_24_7=bool((values.get("opening_hours", {}).get("record") or {}).get("is_24_7")),
             basis=values.get("opening_hours", {}).get("basis"),
         )
-    assumed = poi.assumed_opening_hours
     if assumed:
         return OpeningHoursOut(
             origin="assumed",

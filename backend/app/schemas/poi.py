@@ -9,6 +9,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from app.services.pricing import CostStatus
+
 
 class CategoryOut(BaseModel):
     id: int
@@ -37,7 +39,8 @@ class OpeningHoursOut(BaseModel):
     """Horaires hebdomadaires (clés mo..su, plages {start, end, state}) et leur provenance.
 
     origin vaut `osm` pour des horaires OSM interprétés, `assumed` pour l'hypothèse de la
-    catégorie (jamais présentée comme confirmée).
+    catégorie (jamais présentée comme confirmée). weekly est nul quand les horaires OSM n'ont pas
+    de grille hebdomadaire unique (horaires saisonniers) : raw porte alors la valeur OSM.
     """
 
     origin: str
@@ -56,7 +59,8 @@ class PoiSummary(BaseModel):
     category: CategoryRef
     latitude: float
     longitude: float
-    cost_mad: SourcedNumber | None
+    cost_mad: SourcedNumber | None  # nul si cost_status vaut paid_unknown ou unknown
+    cost_status: CostStatus
     visit_duration_min: SourcedNumber | None
     hours_status: str
     rank: int | None
