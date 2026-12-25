@@ -1,0 +1,12 @@
+{"type": "itineraire", "n": 4, "lieux": [31, 82, 129, 132], "ordre_tire": 5565.8, "plus_proche": 3291.2, "deux_opt": 3291.2, "optimum": 3291.2}
+{"type": "itineraire", "n": 5, "lieux": [166, 27, 58, 154, 160], "ordre_tire": 3603.2, "plus_proche": 3063.7999999999997, "deux_opt": 2688.9999999999995, "optimum": 2688.9999999999995}
+{"type": "itineraire", "n": 6, "lieux": [143, 108, 147, 141, 126, 151], "ordre_tire": 6506.9, "plus_proche": 6161.4, "deux_opt": 4889.0, "optimum": 4889.0}
+{"type": "itineraire", "n": 7, "lieux": [113, 62, 1, 158, 21, 29, 74], "ordre_tire": 8161.6, "plus_proche": 7280.7, "deux_opt": 6814.9, "optimum": 6814.9}
+{"type": "itineraire", "n": 8, "lieux": [26, 116, 3, 126, 81, 54, 102, 65], "ordre_tire": 21270.199999999997, "plus_proche": 16706.7, "deux_opt": 16706.7, "optimum": 16706.7}
+{"type": "itineraire", "n": 4, "lieux": [90, 92, 97, 132], "ordre_tire": 5183.5, "plus_proche": 3481.2000000000003, "deux_opt": 3481.2000000000003, "optimum": 3481.2000000000003}
+{"type": "itineraire", "n": 5, "lieux": [164, 20, 88, 23, 143], "ordre_tire": 3860.0, "plus_proche": 2799.5, "deux_opt": 2799.5, "optimum": 2799.5}
+{"type": "itineraire", "n": 6, "lieux": [138, 75, 74, 118, 37, 166], "ordre_tire": 15500.8, "plus_proche": 10425.699999999999, "deux_opt": 10425.699999999999, "optimum": 10425.699999999999}
+{"type": "itineraire", "n": 7, "lieux": [148, 80, 7, 95, 94, 119, 109], "ordre_tire": 17892.199999999997, "plus_proche": 12185.4, "deux_opt": 10885.099999999999, "optimum": 10885.099999999999}
+{"type": "itineraire", "n": 8, "lieux": [24, 103, 150, 142, 128, 30, 109, 130], "ordre_tire": 25868.699999999997, "plus_proche": 25685.4, "deux_opt": 23627.2, "optimum": 23627.2}
+{"type": "itineraire", "n": 4, "lieux": [154, 126, 102, 135], "ordre_tire": 10233.5, "plus_proche": 10233.5, "deux_opt": 10233.5, "optimum": 10233.5}
+{"type": "itineraire", "n": 5, "lieux": [67, 108, 145, 123, 132], "ordre_tire": 2268.3, "plus_proche": 1678.6000000000001, "deux_opt": 1678.6000000000001, "optimum": 1678.6000000000001}
