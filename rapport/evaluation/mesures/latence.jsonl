@@ -1,0 +1,90 @@
+{"type": "latence", "route": "liste", "ms": 24.8}
+{"type": "latence", "route": "liste", "ms": 21.6}
+{"type": "latence", "route": "liste", "ms": 23.5}
+{"type": "latence", "route": "liste", "ms": 22.3}
+{"type": "latence", "route": "liste", "ms": 22.1}
+{"type": "latence", "route": "liste", "ms": 22.4}
+{"type": "latence", "route": "liste", "ms": 22.9}
+{"type": "latence", "route": "liste", "ms": 21.4}
+{"type": "latence", "route": "liste", "ms": 21.0}
+{"type": "latence", "route": "liste", "ms": 22.2}
+{"type": "latence", "route": "liste", "ms": 23.6}
+{"type": "latence", "route": "liste", "ms": 24.8}
+{"type": "latence", "route": "liste", "ms": 25.0}
+{"type": "latence", "route": "liste", "ms": 24.2}
+{"type": "latence", "route": "liste", "ms": 27.4}
+{"type": "latence", "route": "liste", "ms": 24.6}
+{"type": "latence", "route": "liste", "ms": 22.1}
+{"type": "latence", "route": "liste", "ms": 20.7}
+{"type": "latence", "route": "liste", "ms": 20.1}
+{"type": "latence", "route": "liste", "ms": 20.2}
+{"type": "latence", "route": "liste", "ms": 20.7}
+{"type": "latence", "route": "liste", "ms": 19.8}
+{"type": "latence", "route": "liste", "ms": 18.7}
+{"type": "latence", "route": "liste", "ms": 19.8}
+{"type": "latence", "route": "liste", "ms": 20.7}
+{"type": "latence", "route": "liste", "ms": 19.4}
+{"type": "latence", "route": "liste", "ms": 20.2}
+{"type": "latence", "route": "liste", "ms": 20.5}
+{"type": "latence", "route": "liste", "ms": 19.5}
+{"type": "latence", "route": "liste", "ms": 20.3}
+{"type": "latence", "route": "liste", "ms": 20.4}
+{"type": "latence", "route": "liste", "ms": 20.3}
+{"type": "latence", "route": "liste", "ms": 22.1}
+{"type": "latence", "route": "liste", "ms": 20.4}
+{"type": "latence", "route": "liste", "ms": 20.2}
+{"type": "latence", "route": "liste", "ms": 20.5}
+{"type": "latence", "route": "liste", "ms": 20.8}
+{"type": "latence", "route": "liste", "ms": 20.9}
+{"type": "latence", "route": "liste", "ms": 19.6}
+{"type": "latence", "route": "liste", "ms": 21.1}
+{"type": "latence", "route": "recommandation", "ms": 119.6}
+{"type": "latence", "route": "recommandation", "ms": 106.7}
+{"type": "latence", "route": "recommandation", "ms": 251.8}
+{"type": "latence", "route": "recommandation", "ms": 93.0}
+{"type": "latence", "route": "recommandation", "ms": 107.4}
+{"type": "latence", "route": "recommandation", "ms": 131.2}
+{"type": "latence", "route": "recommandation", "ms": 82.2}
+{"type": "latence", "route": "recommandation", "ms": 81.9}
+{"type": "latence", "route": "recommandation", "ms": 83.4}
+{"type": "latence", "route": "recommandation", "ms": 291.9}
+{"type": "latence", "route": "recommandation", "ms": 88.6}
+{"type": "latence", "route": "recommandation", "ms": 81.5}
+{"type": "latence", "route": "recommandation", "ms": 80.6}
+{"type": "latence", "route": "recommandation", "ms": 98.7}
+{"type": "latence", "route": "recommandation", "ms": 85.8}
+{"type": "latence", "route": "recommandation", "ms": 87.3}
+{"type": "latence", "route": "recommandation", "ms": 86.7}
+{"type": "latence", "route": "recommandation", "ms": 255.5}
+{"type": "latence", "route": "recommandation", "ms": 87.8}
+{"type": "latence", "route": "recommandation", "ms": 86.1}
+{"type": "latence", "route": "recommandation", "ms": 99.2}
+{"type": "latence", "route": "recommandation", "ms": 79.6}
+{"type": "latence", "route": "recommandation", "ms": 82.7}
+{"type": "latence", "route": "recommandation", "ms": 88.7}
+{"type": "latence", "route": "recommandation", "ms": 96.7}
+{"type": "latence", "route": "recommandation", "ms": 281.8}
+{"type": "latence", "route": "recommandation", "ms": 101.9}
+{"type": "latence", "route": "recommandation", "ms": 106.5}
+{"type": "latence", "route": "recommandation", "ms": 98.6}
+{"type": "latence", "route": "recommandation", "ms": 92.3}
+{"type": "latence", "route": "recommandation", "ms": 89.3}
+{"type": "latence", "route": "recommandation", "ms": 89.8}
+{"type": "latence", "route": "recommandation", "ms": 95.9}
+{"type": "latence", "route": "recommandation", "ms": 255.8}
+{"type": "latence", "route": "recommandation", "ms": 94.0}
+{"type": "latence", "route": "recommandation", "ms": 98.1}
+{"type": "latence", "route": "recommandation", "ms": 96.3}
+{"type": "latence", "route": "recommandation", "ms": 86.9}
+{"type": "latence", "route": "recommandation", "ms": 92.9}
+{"type": "latence", "route": "itineraire", "ms": 4317.8, "fournisseur": "osrm"}
+{"type": "latence", "route": "itineraire", "ms": 8174.7, "fournisseur": "haversine"}
+{"type": "latence", "route": "itineraire", "ms": 8255.5, "fournisseur": "haversine"}
+{"type": "latence", "route": "itineraire", "ms": 486.1, "fournisseur": "haversine"}
+{"type": "latence", "route": "itineraire", "ms": 8337.7, "fournisseur": "haversine"}
+{"type": "latence", "route": "itineraire", "ms": 8208.4, "fournisseur": "haversine"}
+{"type": "latence", "route": "itineraire", "ms": 281.7, "fournisseur": "haversine"}
+{"type": "latence", "route": "itineraire", "ms": 8195.7, "fournisseur": "haversine"}
+{"type": "latence", "route": "itineraire", "ms": 8195.7, "fournisseur": "haversine"}
+{"type": "latence", "route": "itineraire", "ms": 267.8, "fournisseur": "haversine"}
+{"type": "fin", "etape": "latence"}
